@@ -321,7 +321,7 @@ bool read_hour_changes(std::vector<std::pair<unsigned long, int>>& changes, unsi
 
 // Per-pass telemetry files: p<pass>-<name>.
 std::string pass_file(const char* name) {
-    return "p" + std::to_string(current_pass) + "-" + name;
+    return run_file("p" + std::to_string(current_pass) + "-" + name);
 }
 
 bool run_pass(const Events& events, shvi_entity_ref ped, N::Vec3 anchor, bool first) {

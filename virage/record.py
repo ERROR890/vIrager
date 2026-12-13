@@ -389,24 +389,6 @@ def pass_windows(entry, end):
     ]
 
 
-# The title screen can appear after the launch input has already fired, so it is
-# repeated at this interval until the game starts loading.
-LAUNCH_RETRY_SECONDS = 10
-
-
-def game_is_loading(hook_log):
-    """True once ScriptHook has seen the game link a script: the title screen is behind."""
-    try:
-        return b"script linked " in hook_log.read_bytes()
-    except OSError:
-        return False
-
-
-def press_enter(run):
-    with (run / "flight-input.txt").open("a", encoding="ascii") as keys:
-        keys.write("Enter 0.200 0.000\n")
-
-
 def nudge_camera(run):
     """A short right-stick tap left then right (J, L): input the game counts as the player's."""
     with (run / "flight-input.txt").open("a", encoding="ascii") as keys:
@@ -457,11 +439,9 @@ def wait_for_scenario(game, run, args, passes, monitor, report):
     deadline = time.monotonic() + args.startup_timeout
     waiting_for = "the game to load"
     saves = SaveWatch(run / "victory.log")
-    loading = False
-    # A direct start takes no input at all: no key brings the game in, and the camera
-    # only mode has no gameplay camera to keep awake.
+    # No key brings the game in: the boot DLL skips the startup screens. A direct start
+    # takes no input at all, and its camera-only mode has no gameplay camera to keep awake.
     direct = report["save_mode"] == "direct"
-    next_press = time.monotonic() + 2 * LAUNCH_RETRY_SECONDS
     # The game cuts to its idle camera after ~80 s without player input, and the
     # moves between passes count as none: tap the camera stick all session long,
     # from the moment the save is loaded.
@@ -472,12 +452,6 @@ def wait_for_scenario(game, run, args, passes, monitor, report):
     )
     next_nudge = None
     while time.monotonic() < deadline:
-        if not loading and not events:
-            loading = game_is_loading(run / "shvi/shvi.log")
-            if not loading and not direct and time.monotonic() >= next_press:
-                press_enter(run)
-                report["scenario"]["launch_retries"] += 1
-                next_press = time.monotonic() + LAUNCH_RETRY_SECONDS
         # Read what the plugin wrote before looking at the process, so a crash
         # still leaves the passes that finished before it recorded as such.
         exited = game.poll() is not None
@@ -775,7 +749,7 @@ def record(args, passes):
     scenario_plugin = check_file(hook / "scenarios/benchmark_flyover.asi")
     save = args.save.resolve(strict=True) if args.save else None
     # Without a save the game is started straight into the world by virage_boot.dll.
-    boot_dll = None if save else check_file(hook / "virage_boot.dll")
+    boot_dll = check_file(hook / "virage_boot.dll")
     if save and (not save.is_dir() or save.name.lower() != "saves"):
         raise ValueError("--save must point to <Victory data>/<title id>/saves")
     title_settings = args.title_settings.resolve(strict=True) if args.title_settings else None
@@ -870,11 +844,10 @@ def record(args, passes):
             environment["VICTORY_DATA_DIR"] = str(run / "data")
         else:
             # Direct start: an empty data folder of the run's own, so no save or profile
-            # of the player's is read, and the boot DLL skips the startup screens and the
-            # prologue (plugins/virage_boot.cpp).
+            # of the player's is read; the boot DLL also keeps the prologue from starting.
             (run / "data").mkdir()
             environment["VICTORY_DATA_DIR"] = str(run / "data")
-            report["boot_dll_sha256"] = digest(boot_dll)
+        report["boot_dll_sha256"] = digest(boot_dll)
         shutil.copytree(hook, run / "shvi")
         (run / "shvi/plugins/hello_engine.asi").unlink()
         # A log left by an earlier use of the tools would read as this game loading.
@@ -884,7 +857,7 @@ def record(args, passes):
             VICTORY_GAME_DIR=str(game_exe.parent),
             VICTORY_LOAD_DLLS=";".join(
                 [
-                    *([str(run / "shvi" / "virage_boot.dll")] if boot_dll else []),
+                    str(run / "shvi" / "virage_boot.dll"),
                     str(run / "shvi" / "shvi_core.dll"),
                 ]
             ),
@@ -898,27 +871,25 @@ def record(args, passes):
         )
         for index, settings in enumerate(passes, 1):
             environment.update(pass_environment(index, settings, run))
-        if boot_dll:
+        if not save:
             # Direct start: the script camera shows the route from the first frame of each
             # pass, the hidden character only keeps the world streaming around it.
             environment["BENCHMARK_CAMERA_ONLY"] = "1"
-        # A save loads behind the title screen, which one Enter passes; a direct start
-        # has none and takes no input at all.
-        environment.update(VICTORY_CONTROLS="keyboard", VICTORY_KEYS="" if boot_dll else "10:Enter")
+        # The boot DLL (plugins/virage_boot.cpp) skips the startup screens: no key is
+        # needed to reach the game, with or without a save.
+        environment.update(VICTORY_CONTROLS="keyboard", VICTORY_KEYS="")
         for setting in ("VICTORY_KEYS_FROM", "VICTORY_INPUT_REPLAY"):
             environment.pop(setting, None)
         (run / "flight-input.txt").touch()
-        if boot_dll:
+        if not save:
             for prefix in ("VICTORY", "KELVAROQ"):
                 environment.pop(f"{prefix}_KEYS_FILE", None)
         else:
             environment["VICTORY_KEYS_FILE"] = str(run / "flight-input.txt")
-        report["scenario"]["launch_retries"] = 0
         if any(settings.camera_nudge_s for settings in passes):
             report["scenario"]["camera_nudge_s"] = min(
                 settings.camera_nudge_s for settings in passes if settings.camera_nudge_s
             )
-        report["scenario"]["launch_input"] = environment["VICTORY_KEYS"]
         if args.cache:
             environment["VICTORY_CACHE_DIR"] = str(args.cache.resolve())
         # Kelvaroq's engine takes the same command line and reads the same settings

@@ -107,6 +107,18 @@ def test_complete_run(launch):
     assert len(report["track"]["sha256"]) == len(report["save_sha256"]) == 64
 
 
+def test_run_with_a_save_takes_no_key(launch):
+    code, report = launch("complete")
+    assert (code, report["status"]) == (0, "complete"), report.get("reason")
+    assert report["save_mode"] == "snapshot"
+    [environment] = launch.environments
+    # The boot DLL skips the startup screens, so the save loads without any key.
+    dlls = environment["VICTORY_LOAD_DLLS"].split(";")
+    assert [Path(dll).name for dll in dlls] == ["virage_boot.dll", "shvi_core.dll"]
+    assert environment["VICTORY_KEYS"] == environment["KELVAROQ_KEYS"] == ""
+    assert "BENCHMARK_CAMERA_ONLY" not in environment
+
+
 def test_run_without_a_save_starts_directly(launch, monkeypatch):
     monkeypatch.setenv("VICTORY_KEYS_FILE", "left over from another session")
     code, report = launch("complete", save=False)
@@ -123,7 +135,6 @@ def test_run_without_a_save_starts_directly(launch, monkeypatch):
     # No input of any kind reaches the game.
     assert environment["VICTORY_KEYS"] == environment["KELVAROQ_KEYS"] == ""
     assert "VICTORY_KEYS_FILE" not in environment and "KELVAROQ_KEYS_FILE" not in environment
-    assert report["scenario"]["launch_retries"] == 0
 
 
 def test_background_load_contaminates_the_run(launch, monkeypatch):

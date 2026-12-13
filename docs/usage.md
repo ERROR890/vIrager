@@ -64,7 +64,7 @@ launch that still prepares shaders, a slow disk or the wait for the PC to be
 idle make it longer. `record.py` prints the expected duration of the chosen
 track before it starts the game.
 
-Set Victory options through its environment, `--arg=VALUE` or `--victory-arg=VALUE`. Use `--title-arg=VALUE` for title arguments and `--cache` for the derived-data cache. With `--save`, the runner copies and hashes the snapshot and routes Victory to it through `VICTORY_DATA_DIR`. Without it, the runner starts the game directly: an empty data folder of the run's own, `virage_boot.dll` (built by `prepare_tools.py`) skipping the startup screens and the prologue in memory, no input at all, and the bench camera shown from the first frame of each pass. The DLL only patches build 1.0.2.1 and leaves any other build untouched. The `--victory` shorthand remains supported.
+Set Victory options through its environment, `--arg=VALUE` or `--victory-arg=VALUE`. Use `--title-arg=VALUE` for title arguments and `--cache` for the derived-data cache. The runner loads `virage_boot.dll` (built by `prepare_tools.py`) before ScriptHook: it keeps the startup screens from being created, in memory, so no key is sent to reach the game. With `--save`, the runner copies and hashes the snapshot and routes Victory to it through `VICTORY_DATA_DIR`; the game loads it on its own. Without it, the runner starts the game directly: an empty data folder of the run's own, the prologue kept from starting, no input at all, and the bench camera shown from the first frame of each pass. The DLL only patches build 1.0.2.1 and leaves any other build untouched. The `--victory` shorthand remains supported.
 
 ### Record with the Kelvaroq engine
 

@@ -119,8 +119,17 @@ inline bool in_game() {
 
 using ScenarioFile = std::unique_ptr<std::FILE, decltype(&std::fclose)>;
 
+// A file of the run: in BENCHMARK_RUN_DIR when the runner gives it (Kelvaroq starts the
+// game in another folder), otherwise in the working folder, as record.py starts it.
+inline std::string run_file(const std::string& name) {
+    char dir[MAX_PATH];
+    const auto length = GetEnvironmentVariableA("BENCHMARK_RUN_DIR", dir, sizeof(dir));
+    if (length == 0 || length >= sizeof(dir)) return name;
+    return std::string(dir, length) + "\\" + name;
+}
+
 inline ScenarioFile scenario_file() {
-    ScenarioFile file(_fsopen("scenario.jsonl", "wb", _SH_DENYNO), &std::fclose);
+    ScenarioFile file(_fsopen(run_file("scenario.jsonl").c_str(), "wb", _SH_DENYNO), &std::fclose);
     if (!file) shvi::api()->log("benchmark: cannot open scenario.jsonl");
     return file;
 }

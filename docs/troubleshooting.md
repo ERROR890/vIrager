@@ -63,12 +63,13 @@ help: Defender was not the cause.
 
 ## The game stays on its title screen
 
-`record.py` presses Enter 10 s after the game starts reading input. When the
-title screen appears later than that (a first launch that still prepares
-shaders, a slow disk), it presses again every 10 s until ScriptHook logs the
-first `script linked` line in `shvi/shvi.log`. `run.json` →
-`scenario.launch_retries` counts the extra presses. The port must support
-`VICTORY_KEYS_FILE`.
+`record.py` sends no key: `virage_boot.dll`, loaded before ScriptHook, keeps the
+startup screens from being created, with or without a save. Check that
+`victory.log` shows `virage_boot: startup screens and script fade-outs disabled`.
+The DLL changes nothing on another build than 1.0.2.1: the game then stays on its
+first screen. The port must load the DLLs given in `VICTORY_LOAD_DLLS` (or
+`KELVAROQ_LOAD_DLLS`) and call their `victory_on_title_mapped` or
+`kelvaroq_on_title_mapped`.
 
 ## The game stops presenting frames ("No frames presented for 12 s")
 
