@@ -14,6 +14,8 @@ from pathlib import Path
 SCENARIOS = ("benchmark_lighting", "benchmark_flyover", "benchmark_aircraft", "route_scout")
 BINARIES = (
     "shvi_core.dll",
+    "virage_boot.dll",
+    "virage_loader.dll",
     "plugins/hello_engine.asi",
     *(f"scenarios/{name}.asi" for name in SCENARIOS),
 )
@@ -69,9 +71,11 @@ def main(tools):
             print(f"{name}: {', '.join(needed)}")
         except (OSError, ValueError, struct.error) as error:
             errors.append(f"{name}: {error}")
-    core = ctypes.WinDLL(str(bundle / "shvi_core.dll")) if not errors else None
-    if core and not hasattr(core, "victory_on_title_mapped"):
-        errors.append("shvi_core.dll: the port's entry point victory_on_title_mapped is missing")
+    for name in ("shvi_core.dll", "virage_boot.dll"):
+        library = ctypes.WinDLL(str(bundle / name)) if not errors else None
+        for entry in ("victory_on_title_mapped", "kelvaroq_on_title_mapped"):
+            if library and not hasattr(library, entry):
+                errors.append(f"{name}: the port's entry point {entry} is missing")
     natives = json.loads((bundle / "natives/1794606036.json").read_text(encoding="utf-8"))
     if not natives["natives"]:
         errors.append("natives/1794606036.json: no natives")

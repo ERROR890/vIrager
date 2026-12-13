@@ -119,8 +119,17 @@ inline bool in_game() {
 
 using ScenarioFile = std::unique_ptr<std::FILE, decltype(&std::fclose)>;
 
+// A file of the run: in BENCHMARK_RUN_DIR when the runner gives it (Kelvaroq starts the
+// game in another folder), otherwise in the working folder, as record.py starts it.
+inline std::string run_file(const std::string& name) {
+    char dir[MAX_PATH];
+    const auto length = GetEnvironmentVariableA("BENCHMARK_RUN_DIR", dir, sizeof(dir));
+    if (length == 0 || length >= sizeof(dir)) return name;
+    return std::string(dir, length) + "\\" + name;
+}
+
 inline ScenarioFile scenario_file() {
-    ScenarioFile file(_fsopen("scenario.jsonl", "wb", _SH_DENYNO), &std::fclose);
+    ScenarioFile file(_fsopen(run_file("scenario.jsonl").c_str(), "wb", _SH_DENYNO), &std::fclose);
     if (!file) shvi::api()->log("benchmark: cannot open scenario.jsonl");
     return file;
 }
@@ -172,6 +181,10 @@ inline N::Vec3 wait_for_player(const Events& events) {
     auto nudged = waiting;
     long long reported = 0;
     double best_stable = 0;
+    const bool camera_only = scenario_setting("BENCHMARK_CAMERA_ONLY", 0) == 1;
+    // How long the character must stay still before the first pass (the runner sets it longer
+    // with a save, which keeps loading for a few seconds after the player can play).
+    const auto stable_seconds = scenario_setting("BENCHMARK_STABLE_SECONDS", 3);
     while (events.since(waiting) < timeout) {
         if (!reported || events.since(reported) >= 2) {
             reported = ticks();
@@ -191,11 +204,15 @@ inline N::Vec3 wait_for_player(const Events& events) {
             wake_gameplay_camera();
             nudged = ticks();
         }
-        const auto candidate = in_game() ? player_position() : N::Vec3{};
+        // Camera only: the camera will not follow the character, so it need not be faded in or on
+        // the gameplay camera: playing is enough.
+        const auto candidate = in_game() || (camera_only && N::PLAYER::IS_PLAYER_PLAYING(0)) ? player_position() : N::Vec3{};
         if (usable(candidate)) {
             if (!stable_since) stable_since = ticks();
             if (events.since(stable_since) > best_stable) best_stable = events.since(stable_since);
-            if (events.since(stable_since) >= 3) {
+            // Still for 3 s, unless camera only (no save): a save can load with the character
+            // still moving.
+            if (camera_only || events.since(stable_since) >= stable_seconds) {
                 anchor = candidate;
                 break;
             }
