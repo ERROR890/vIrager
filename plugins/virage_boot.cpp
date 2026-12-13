@@ -1,7 +1,7 @@
 // Host DLL that starts the game straight into the world, with no save.
 //
-// Victory loads each DLL in VICTORY_LOAD_DLLS and calls `victory_on_title_mapped`
-// once the title is mapped, before any of its code runs. Everything here is a change
+// Victory and Kelvaroq load each DLL in their LOAD_DLLS list and call
+// `victory_on_title_mapped` or `kelvaroq_on_title_mapped` once the title is mapped, before any of its code runs. Everything here is a change
 // in memory: the exe on disk is never touched, no key is pressed, no save is written.
 // Addresses are RVAs in game_scarlett_master.exe 1.0.2.1; each change first checks the
 // bytes it replaces and refuses any other build, leaving the game as it is.
@@ -129,9 +129,21 @@ bool install() {
 
 }  // namespace
 
-extern "C" __declspec(dllexport) int victory_on_title_mapped(const TitleInfo* title) {
+namespace {
+
+int on_title_mapped(const TitleInfo* title) {
     if (title == nullptr || title->struct_size < sizeof(TitleInfo) || title->image_base == nullptr) return 1;
     if (title->image_size < kStartScriptSlot + 8) return 1;
     g_base = static_cast<std::uint8_t*>(title->image_base);
     return install() ? 0 : 2;
+}
+
+}  // namespace
+
+extern "C" __declspec(dllexport) int victory_on_title_mapped(const TitleInfo* title) {
+    return on_title_mapped(title);
+}
+
+extern "C" __declspec(dllexport) int kelvaroq_on_title_mapped(const TitleInfo* title) {
+    return on_title_mapped(title);
 }

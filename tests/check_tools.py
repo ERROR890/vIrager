@@ -72,8 +72,9 @@ def main(tools):
             errors.append(f"{name}: {error}")
     for name in ("shvi_core.dll", "virage_boot.dll"):
         library = ctypes.WinDLL(str(bundle / name)) if not errors else None
-        if library and not hasattr(library, "victory_on_title_mapped"):
-            errors.append(f"{name}: the port's entry point victory_on_title_mapped is missing")
+        for entry in ("victory_on_title_mapped", "kelvaroq_on_title_mapped"):
+            if library and not hasattr(library, entry):
+                errors.append(f"{name}: the port's entry point {entry} is missing")
     natives = json.loads((bundle / "natives/1794606036.json").read_text(encoding="utf-8"))
     if not natives["natives"]:
         errors.append("natives/1794606036.json: no natives")

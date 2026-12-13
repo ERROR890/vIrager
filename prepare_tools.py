@@ -77,6 +77,13 @@ AIRCRAFT_NATIVES = (
     "SET_ENTITY_VELOCITY",
     "GET_ENTITY_HEIGHT_ABOVE_GROUND",
 )
+# Kelvaroq calls the same hosted start under its own name, with the same title info.
+KELVAROQ_START = """
+
+extern "C" __declspec(dllexport) int __cdecl kelvaroq_on_title_mapped(const shvi::VictoryTitleInfo* info) {
+    return victory_on_title_mapped(info);
+}
+"""
 PRESENT_ENTRY = "void OnPresent(IDXGISwapChain* sc, ID3D12CommandQueue* lastDirect) {"
 
 
@@ -143,6 +150,7 @@ def prepare(root, cmake, sources_output=None):
     natives = SCENARIO_NATIVES + AIRCRAFT_NATIVES
     inputs = (
         HOST_WITH_ROOT
+        + KELVAROQ_START
         + probe
         + "".join(headers.values())
         + "".join(sources.values())
@@ -200,6 +208,10 @@ def prepare(root, cmake, sources_output=None):
         if verified != REVISION:
             raise ValueError(f"Unexpected ScriptHook revision: {verified}")
         replace_once(project / "src/core/core_main.cpp", HOST_START, HOST_WITH_ROOT)
+        core_main = project / "src/core/core_main.cpp"
+        core_main.write_text(
+            core_main.read_text(encoding="utf-8") + KELVAROQ_START, encoding="utf-8"
+        )
         replace_once(
             project / "src/core/overlay_d3d12.cpp",
             PRESENT_ENTRY,
