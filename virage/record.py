@@ -51,7 +51,14 @@ def title_settings_files(root):
     return names + sorted(path.relative_to(root) for path in root.glob(PROFILE_SETTINGS))
 
 
-PORT_SETTINGS = ("GAME_DIR", "LOAD_DLLS", "DATA_DIR", "CACHE_DIR", "KEYS", "KEYS_FILE")
+PORT_SETTINGS = ("GAME_DIR", "DATA_DIR", "CACHE_DIR", "KEYS", "KEYS_FILE")
+# Victory and Kelvaroq read the DLL list and their settings under these names; other ports
+# take --load-dlls-env, --env-prefix or --mods-dir (docs/usage.md, "Other ports").
+DEFAULT_LOAD_DLLS_ENV = ("VICTORY_LOAD_DLLS", "KELVAROQ_LOAD_DLLS")
+DEFAULT_ENV_PREFIXES = ("VICTORY_", "KELVAROQ_")
+# ScriptHook writes shvi/shvi.log as it starts: without it after this long, the port did
+# not load it.
+HOOK_TIMEOUT_SECONDS = 90
 TRACKS = ROOT / "tracks"
 
 # Process exit codes and `run.json` `failure.code` values. Hosts rely on them:
@@ -71,6 +78,7 @@ EXIT_CODES = {
     "scenario_mismatch": 17,
     "frame_data": 18,
     "tooling": 19,
+    "hook_not_loaded": 20,
 }
 
 
@@ -451,7 +459,19 @@ def wait_for_scenario(game, run, args, passes, monitor, report):
         else min((s.camera_nudge_s for s in passes if s.camera_nudge_s), default=None)
     )
     next_nudge = None
+    hook_deadline = time.monotonic() + HOOK_TIMEOUT_SECONDS
+    hook_log = run / "shvi/shvi.log"
     while time.monotonic() < deadline:
+        if hook_deadline and hook_log.is_file():
+            hook_deadline = None
+        elif hook_deadline and time.monotonic() >= hook_deadline and game.poll() is None:
+            raise RunFailure(
+                "hook_not_loaded",
+                f"The port did not load ScriptHook VI: no shvi/shvi.log after "
+                f"{HOOK_TIMEOUT_SECONDS} s. If it loads DLLs from a mods folder, pass "
+                "--mods-dir; if it reads the DLL list from another variable, pass "
+                "--load-dlls-env.",
+            )
         # Read what the plugin wrote before looking at the process, so a crash
         # still leaves the passes that finished before it recorded as such.
         exited = game.poll() is not None
@@ -724,6 +744,32 @@ def pass_environment(index, settings, run):
     return {f"BENCHMARK_P{index}_{key}": str(value) for key, value in values.items()}
 
 
+def add_loader(hook, mods_dir, report):
+    """Puts virage_loader.dll in the port's mods folder for this run; nothing else changes."""
+    present = sorted(path.name for path in mods_dir.iterdir())
+    target = mods_dir / "virage_loader.dll"
+    report["launch"]["mods_dir"] = {"path": str(mods_dir), "present": present, "added": []}
+    if present:
+        print(
+            f"Warning: {mods_dir} also holds {', '.join(present)}; other mods (a trainer, an "
+            "overlay) load in the game too and may change the measurement.",
+            file=sys.stderr,
+            flush=True,
+        )
+    shutil.copy2(check_file(hook / "virage_loader.dll"), target)
+    report["launch"]["mods_dir"]["added"].append(target.name)
+
+
+def remove_loader(mods_dir, added, report):
+    for name in added:
+        try:
+            (mods_dir / name).unlink(missing_ok=True)
+        except OSError as error:
+            message = f"Cannot remove {mods_dir / name}: {error}"
+            report.setdefault("cleanup_errors", []).append(message)
+            print(message, file=sys.stderr, flush=True)
+
+
 def record(args, passes):
     """Launch the game once and run every pass of the track in it, in order."""
     executable = check_file(args.executable)
@@ -757,6 +803,16 @@ def record(args, passes):
         raise ValueError("--title-settings goes with --save")
     if title_settings and not title_settings_files(title_settings):
         raise ValueError(f"--title-settings: no game or profile settings in {title_settings}")
+    load_dlls_env = args.load_dlls_env or list(DEFAULT_LOAD_DLLS_ENV)
+    env_prefixes = args.env_prefix or list(DEFAULT_ENV_PREFIXES)
+    mods_dir = args.mods_dir.resolve(strict=True) if args.mods_dir else None
+    if mods_dir and not mods_dir.is_dir():
+        raise ValueError(f"--mods-dir: not a folder: {mods_dir}")
+    if mods_dir and (left := sorted(p.name for p in mods_dir.glob("virage_*"))):
+        raise ValueError(
+            f"--mods-dir: {', '.join(left)} left by an earlier run in {mods_dir}; "
+            "delete it, with the port closed, then start again"
+        )
     output = args.runs.resolve()
     for source in (path.parent for path in (game_exe, save) if path):
         if output.is_relative_to(source):
@@ -806,8 +862,10 @@ def record(args, passes):
     if args.wpr:
         report["diagnostic"] = True
         report["wpr"] = {"status": "pending"}
+    report["launch"].update(load_dlls_env=load_dlls_env, env_prefix=env_prefixes)
     save_report(report_path, report)
     game = monitor = None
+    added = []
     try:
         environment = {
             key: value
@@ -853,15 +911,13 @@ def record(args, passes):
         # A log left by an earlier use of the tools would read as this game loading.
         (run / "shvi/shvi.log").unlink(missing_ok=True)
         shutil.copy2(scenario_plugin, run / "shvi/plugins")
+        dll_list = ";".join(
+            [str(run / "shvi" / "virage_boot.dll"), str(run / "shvi" / "shvi_core.dll")]
+        )
         environment.update(
             VICTORY_GAME_DIR=str(game_exe.parent),
-            VICTORY_LOAD_DLLS=";".join(
-                [
-                    str(run / "shvi" / "virage_boot.dll"),
-                    str(run / "shvi" / "shvi_core.dll"),
-                ]
-            ),
             BENCHMARK_SHVI_ROOT=str(run),
+            BENCHMARK_GAME_EXE=str(game_exe),
             BENCHMARK_FRAME_FILE=str(raw_frames),
             BENCHMARK_SCENARIO_STARTUP_TIMEOUT=str(args.startup_timeout),
             BENCHMARK_PASS_COUNT=str(len(passes)),
@@ -875,6 +931,10 @@ def record(args, passes):
             # Direct start: the script camera shows the route from the first frame of each
             # pass, the hidden character only keeps the world streaming around it.
             environment["BENCHMARK_CAMERA_ONLY"] = "1"
+        else:
+            # With no key to wait on, the game hands over while the save still loads: it
+            # moves the character back a few seconds later. Let it settle first.
+            environment["BENCHMARK_STABLE_SECONDS"] = "12"
         # The boot DLL (plugins/virage_boot.cpp) skips the startup screens: no key is
         # needed to reach the game, with or without a save.
         environment.update(VICTORY_CONTROLS="keyboard", VICTORY_KEYS="")
@@ -893,10 +953,19 @@ def record(args, passes):
         if args.cache:
             environment["VICTORY_CACHE_DIR"] = str(args.cache.resolve())
         # Kelvaroq's engine takes the same command line and reads the same settings
-        # under its own prefix: set both, so either port runs the track.
+        # under its own prefix: set them under every prefix, so any such port runs the track.
         for name in PORT_SETTINGS:
-            if f"VICTORY_{name}" in environment:
-                environment[f"KELVAROQ_{name}"] = environment[f"VICTORY_{name}"]
+            for prefix in env_prefixes:
+                if f"VICTORY_{name}" in environment:
+                    environment[f"{prefix}{name}"] = environment[f"VICTORY_{name}"]
+        for prefix in {*DEFAULT_ENV_PREFIXES, *env_prefixes}:
+            environment.pop(f"{prefix}LOAD_DLLS", None)
+        for name in load_dlls_env:
+            environment[name] = dll_list
+        if mods_dir:
+            add_loader(hook, mods_dir, report)
+            added = report["launch"]["mods_dir"]["added"]
+            environment["BENCHMARK_BOOT_FALLBACK"] = "1"
         with (
             (run / "load.jsonl").open("w", encoding="utf-8") as load_log,
             (run / "load.stderr.log").open("wb") as load_errors,
@@ -944,6 +1013,8 @@ def record(args, passes):
         failure = getattr(error, "failure", {"code": "internal"})
         report.update(status="failed", reason=str(error), failure=failure)
     finally:
+        if added:
+            remove_loader(mods_dir, added, report)
         for process in (game, monitor.process if monitor else None):
             try:
                 terminate(process)
@@ -1073,6 +1144,26 @@ def main():
     )
     parser.add_argument("--track", required=True, help="Built-in track name or path to a TOML file")
     parser.add_argument("--wpr", action="store_true", help="Record a Windows ETW diagnostic trace")
+    parser.add_argument(
+        "--load-dlls-env",
+        action="append",
+        metavar="NAME",
+        help="Environment variable the port reads its DLL list from (repeat; default "
+        "VICTORY_LOAD_DLLS and KELVAROQ_LOAD_DLLS)",
+    )
+    parser.add_argument(
+        "--env-prefix",
+        action="append",
+        metavar="PREFIX",
+        help="Prefix the port reads its data, cache and key settings under (repeat; default "
+        "VICTORY_ and KELVAROQ_)",
+    )
+    parser.add_argument(
+        "--mods-dir",
+        type=Path,
+        help="Folder whose DLLs the port loads by itself: virage_loader.dll goes there for "
+        "the run and is removed after it",
+    )
     parser.add_argument("--startup-timeout", type=int, default=300)
     parser.add_argument("--idle-timeout", type=int, default=30)
     parser.add_argument("--max-background-cpu", type=float, default=15)

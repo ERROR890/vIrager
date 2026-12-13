@@ -26,6 +26,7 @@ keeps its meaning once published; new causes get new numbers.
 | 17 | `scenario_mismatch` | The events do not match the track: order, timing or start position |
 | 18 | `frame_data` | Frame intervals are missing or unreadable |
 | 19 | `tooling` | Load counters, Windows Performance Recorder or process cleanup failed |
+| 20 | `hook_not_loaded` | The port did not load ScriptHook VI: no `shvi/shvi.log` 90 s after launch. Pass `--mods-dir` or `--load-dlls-env` (see [Other ports](usage.md#other-ports)) |
 
 `failure.pass` is the 1-based pass that was running, when there was one.
 

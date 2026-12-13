@@ -64,7 +64,7 @@ launch that still prepares shaders, a slow disk or the wait for the PC to be
 idle make it longer. `record.py` prints the expected duration of the chosen
 track before it starts the game.
 
-Set Victory options through its environment, `--arg=VALUE` or `--victory-arg=VALUE`. Use `--title-arg=VALUE` for title arguments and `--cache` for the derived-data cache. The runner loads `virage_boot.dll` (built by `prepare_tools.py`) before ScriptHook: it keeps the startup screens from being created, in memory, so no key is sent to reach the game. With `--save`, the runner copies and hashes the snapshot and routes Victory to it through `VICTORY_DATA_DIR`; the game loads it on its own. Without it, the runner starts the game directly: an empty data folder of the run's own, the prologue kept from starting, no input at all, and the bench camera shown from the first frame of each pass. The DLL only patches build 1.0.2.1 and leaves any other build untouched. The `--victory` shorthand remains supported.
+Set Victory options through its environment, `--arg=VALUE` or `--victory-arg=VALUE`. Use `--title-arg=VALUE` for title arguments and `--cache` for the derived-data cache. The runner loads `virage_boot.dll` (built by `prepare_tools.py`) before ScriptHook: it keeps the startup screens from being created, in memory, so no key is sent to reach the game. With `--save`, the runner copies and hashes the snapshot and routes Victory to it through `VICTORY_DATA_DIR`; the game loads it on its own. Without it, the runner starts the game directly: an empty data folder of the run's own, the prologue kept from starting, no input at all, and the bench camera shown on the route from the first frame of each pass, the character hidden. The DLL only patches build 1.0.2.1 and leaves any other build untouched. The `--victory` shorthand remains supported.
 
 ### Record with the Kelvaroq engine
 
@@ -79,6 +79,27 @@ uv run --locked python record.py --track virage-reference `
 ~~~
 
 Kelvaroq's own launcher stops a run after about 30 s without a new event. That cuts the 172-second fast drive short, so run a complete `virage-reference` capture through `record.py`.
+
+### Other ports
+
+The runner gives the port the DLLs to load (`virage_boot.dll`, then ScriptHook's `shvi_core.dll`) in `VICTORY_LOAD_DLLS` and `KELVAROQ_LOAD_DLLS`, and its data, cache and key settings under the `VICTORY_` and `KELVAROQ_` prefixes. For another port, set what it reads:
+
+| Option | Use |
+| --- | --- |
+| `--load-dlls-env NAME` | The variable the port reads its DLL list from. Repeat it for several. It replaces the two defaults. |
+| `--env-prefix PREFIX` | The prefix of the port's settings, such as `OTHER_` for `OTHER_DATA_DIR`. Repeat it for several. It replaces the two defaults. |
+| `--mods-dir PATH` | The folder whose DLLs the port loads by itself. The runner puts `virage_loader.dll` there for the run, and removes it at the end, whatever the outcome. The loader loads `virage_boot.dll` and ScriptHook from the run's folder. |
+
+With `--mods-dir`, the runner never touches the files already in the folder. It lists them in `run.json` (`launch.mods_dir.present`) and warns that other mods may change the measurement. It refuses to start if a `virage_*` file from an earlier run is still there: delete it with the port closed. A port that calls no function of the DLLs it loads gets the startup patches from a thread of `virage_boot.dll`; if the port loads it after the game showed its first screens, they come too late, and only a run with `--save` works.
+
+When ScriptHook has written nothing 90 s after launch, the run stops with failure `hook_not_loaded` (code 20): the port did not load it.
+
+~~~powershell
+uv run --locked python record.py --track virage-reference `
+    --executable 'D:\darner\darner.exe' `
+    --game 'D:\Game\game_scarlett_master.exe' `
+    --mods-dir "$env:LOCALAPPDATA\darner\mods"
+~~~
 
 The runner waits for two background-load samples below the limits. A breach during capture marks the run `contaminated`. Defaults are 15% total CPU and 20% for the busiest GPU engine outside Victory. Adjust them with `--max-background-cpu` and `--max-background-gpu`.
 

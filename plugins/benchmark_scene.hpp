@@ -182,6 +182,9 @@ inline N::Vec3 wait_for_player(const Events& events) {
     long long reported = 0;
     double best_stable = 0;
     const bool camera_only = scenario_setting("BENCHMARK_CAMERA_ONLY", 0) == 1;
+    // How long the character must stay still before the first pass (the runner sets it longer
+    // with a save, which keeps loading for a few seconds after the player can play).
+    const auto stable_seconds = scenario_setting("BENCHMARK_STABLE_SECONDS", 3);
     while (events.since(waiting) < timeout) {
         if (!reported || events.since(reported) >= 2) {
             reported = ticks();
@@ -201,13 +204,15 @@ inline N::Vec3 wait_for_player(const Events& events) {
             wake_gameplay_camera();
             nudged = ticks();
         }
-        // Camera only: the camera will not follow the character, so it need not be faded in, on
-        // the gameplay camera or still for a while: playing is enough.
+        // Camera only: the camera will not follow the character, so it need not be faded in or on
+        // the gameplay camera: playing is enough.
         const auto candidate = in_game() || (camera_only && N::PLAYER::IS_PLAYER_PLAYING(0)) ? player_position() : N::Vec3{};
         if (usable(candidate)) {
             if (!stable_since) stable_since = ticks();
             if (events.since(stable_since) > best_stable) best_stable = events.since(stable_since);
-            if (camera_only || events.since(stable_since) >= 3) {
+            // Still for 3 s, unless camera only (no save): a save can load with the character
+            // still moving.
+            if (camera_only || events.since(stable_since) >= stable_seconds) {
                 anchor = candidate;
                 break;
             }

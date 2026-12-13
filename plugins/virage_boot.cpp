@@ -21,8 +21,16 @@
 // 3. Fade. The story fades the screen out as it starts, and the prologue (refused
 //    above) is what would fade it back in. Script fade-outs go through RVA 0x3CE15F0,
 //    which we make return at once. A benchmark needs no fade.
+//
+// A port that never calls either function (one that loads DLLs from a mods folder) gets
+// the same patches from a thread started when this DLL loads, when BENCHMARK_BOOT_FALLBACK
+// is 1 (record.py --mods-dir): it looks for the title's image in memory
+// (BENCHMARK_GAME_EXE names the file) and patches it as soon as its code
+// reads as expected. If the port loads this DLL after the game showed its first screens,
+// the patches come too late; use a save then.
 #include <windows.h>
 
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -38,6 +46,8 @@ struct TitleInfo {
 };
 
 std::uint8_t* g_base = nullptr;
+// Set by the first path that patches the title: the port's call or the fallback thread.
+std::atomic<bool> g_claimed{false};
 
 constexpr std::uint32_t kPhase3Wait = 0x21B7097;  // test al, al; jne
 constexpr std::uint8_t kPhase3WaitBytes[] = {0x84, 0xC0, 0x75, 0x18};
@@ -134,8 +144,84 @@ namespace {
 int on_title_mapped(const TitleInfo* title) {
     if (title == nullptr || title->struct_size < sizeof(TitleInfo) || title->image_base == nullptr) return 1;
     if (title->image_size < kStartScriptSlot + 8) return 1;
+    if (g_claimed.exchange(true)) return 0;
     g_base = static_cast<std::uint8_t*>(title->image_base);
+    std::fprintf(stderr, "virage_boot: patching from the port's mapped-title call\n");
     return install() ? 0 : 2;
+}
+
+// The title's PE header as written on disk: its image is found in memory by these values.
+struct TitleFile {
+    std::uint32_t time_date_stamp = 0;
+    std::uint32_t size_of_image = 0;
+};
+
+bool read_title_file(TitleFile* out) {
+    wchar_t path[MAX_PATH * 2];
+    const DWORD length = GetEnvironmentVariableW(L"BENCHMARK_GAME_EXE", path, MAX_PATH * 2);
+    if (length == 0 || length >= MAX_PATH * 2) return false;
+    HANDLE file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                              OPEN_EXISTING, 0, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return false;
+    std::uint8_t header[4096];
+    DWORD got = 0;
+    const bool read = ReadFile(file, header, sizeof header, &got, nullptr) && got >= 0x200;
+    CloseHandle(file);
+    if (!read) return false;
+    const auto pe = *reinterpret_cast<const std::uint32_t*>(header + 0x3C);
+    if (pe + 0x58 > got || std::memcmp(header + pe, "PE\0\0", 4) != 0) return false;
+    out->time_date_stamp = *reinterpret_cast<const std::uint32_t*>(header + pe + 8);
+    out->size_of_image = *reinterpret_cast<const std::uint32_t*>(header + pe + 0x18 + 0x38);
+    return true;
+}
+
+bool is_title(const std::uint8_t* base, const TitleFile& title) {
+    __try {
+        if (base[0] != 'M' || base[1] != 'Z') return false;
+        const auto pe = *reinterpret_cast<const std::uint32_t*>(base + 0x3C);
+        if (pe > 0x1000 || std::memcmp(base + pe, "PE\0\0", 4) != 0) return false;
+        return *reinterpret_cast<const std::uint32_t*>(base + pe + 8) == title.time_date_stamp &&
+               *reinterpret_cast<const std::uint32_t*>(base + pe + 0x18 + 0x38) == title.size_of_image;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+std::uint8_t* find_title(const TitleFile& title) {
+    MEMORY_BASIC_INFORMATION region{};
+    for (auto* at = static_cast<std::uint8_t*>(nullptr);
+         VirtualQuery(at, &region, sizeof region) == sizeof region;
+         at = static_cast<std::uint8_t*>(region.BaseAddress) + region.RegionSize) {
+        if (region.State == MEM_COMMIT && region.BaseAddress == region.AllocationBase &&
+            !(region.Protect & (PAGE_NOACCESS | PAGE_GUARD)) && is_title(static_cast<std::uint8_t*>(region.BaseAddress), title)) {
+            return static_cast<std::uint8_t*>(region.BaseAddress);
+        }
+    }
+    return nullptr;
+}
+
+bool code_ready(std::uint8_t* base) {
+    __try {
+        return std::memcmp(base + kSubmitGraph, kSubmitGraphBytes, sizeof kSubmitGraphBytes) == 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+DWORD WINAPI fallback(void*) {
+    TitleFile title;
+    if (!read_title_file(&title)) return 0;
+    for (int i = 0; i < 600000 && !g_claimed.load(); ++i) {
+        if (auto* base = find_title(title); base != nullptr && code_ready(base)) {
+            if (g_claimed.exchange(true)) return 0;
+            g_base = base;
+            std::fprintf(stderr, "virage_boot: patching from the load-time thread (the port made no mapped-title call)\n");
+            install();
+            return 0;
+        }
+        Sleep(1);
+    }
+    return 0;
 }
 
 }  // namespace
@@ -146,4 +232,15 @@ extern "C" __declspec(dllexport) int victory_on_title_mapped(const TitleInfo* ti
 
 extern "C" __declspec(dllexport) int kelvaroq_on_title_mapped(const TitleInfo* title) {
     return on_title_mapped(title);
+}
+
+BOOL WINAPI DllMain(HINSTANCE, DWORD reason, LPVOID) {
+    if (reason == DLL_PROCESS_ATTACH) {
+        // Only starts a thread: the loader lock is held here.
+        char fallback_on[4];
+        const DWORD length = GetEnvironmentVariableA("BENCHMARK_BOOT_FALLBACK", fallback_on, sizeof fallback_on);
+        if (length == 1 && fallback_on[0] == '1')
+            if (HANDLE thread = CreateThread(nullptr, 0, fallback, nullptr, 0, nullptr)) CloseHandle(thread);
+    }
+    return TRUE;
 }

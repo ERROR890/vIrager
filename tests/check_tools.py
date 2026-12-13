@@ -15,6 +15,7 @@ SCENARIOS = ("benchmark_lighting", "benchmark_flyover", "benchmark_aircraft", "r
 BINARIES = (
     "shvi_core.dll",
     "virage_boot.dll",
+    "virage_loader.dll",
     "plugins/hello_engine.asi",
     *(f"scenarios/{name}.asi" for name in SCENARIOS),
 )

@@ -509,8 +509,22 @@ bool run_pass(const Events& events, shvi_entity_ref ped, N::Vec3 anchor, bool fi
             return false;
         }
     }
-    const auto warmup = events.emit("phase", "warmup", from_spawn ? anchor : start);
+    auto warmup = events.emit("phase", "warmup", from_spawn ? anchor : start);
     while (events.since(warmup) < (by_length ? 14 : 8)) next_tick();
+    // A save can still be loading when the pass starts: the title then puts the character back
+    // where the save left it, after the teleport. Move it to the start again and warm up again.
+    for (int attempt = 0; camera_motion && !from_spawn && attempt < 2
+         && distance(player_position(), start) > position_tolerance; ++attempt) {
+        shvi::api()->log("benchmark: the character was moved away from the start during warmup; moving it back");
+        frozen.reset();
+        N::PLAYER::START_PLAYER_TELEPORT(N::PLAYER::GET_PLAYER_INDEX(), start,
+            N::ENTITY::GET_ENTITY_HEADING(ped), false, false, false, false, false, false);
+        const auto teleport = ticks();
+        while (events.since(teleport) < 20 && distance(player_position(), start) > position_tolerance) next_tick();
+        frozen.emplace(ped);
+        warmup = ticks();
+        while (events.since(warmup) < (by_length ? 14 : 8)) next_tick();
+    }
 
     N::Vec3 actual{};
     const auto departure = player_position();

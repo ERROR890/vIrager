@@ -44,6 +44,7 @@ def launch(tmp_path, monkeypatch, write_track):
             "game/game.exe",
             "tools/shvi/shvi_core.dll",
             "tools/shvi/virage_boot.dll",
+            "tools/shvi/virage_loader.dll",
             "tools/shvi/plugins/hello_engine.asi",
             "tools/shvi/natives/1794606036.json",
             "tools/shvi/scenarios/benchmark_flyover.asi",
@@ -117,6 +118,7 @@ def test_run_with_a_save_takes_no_key(launch):
     assert [Path(dll).name for dll in dlls] == ["virage_boot.dll", "shvi_core.dll"]
     assert environment["VICTORY_KEYS"] == environment["KELVAROQ_KEYS"] == ""
     assert "BENCHMARK_CAMERA_ONLY" not in environment
+    assert environment["BENCHMARK_STABLE_SECONDS"] == "12"
 
 
 def test_run_without_a_save_starts_directly(launch, monkeypatch):
@@ -182,6 +184,65 @@ def test_interrupted_by_the_operator(launch, monkeypatch):
     monkeypatch.setattr(FakeMonitor, "interrupt", True)
     code, report = launch("silent")
     assert (code, report["status"]) == (4, "cancelled")
+
+
+def test_default_port_settings(launch):
+    code, report = launch("complete", save=False)
+    assert code == 0, report.get("reason")
+    [environment] = launch.environments
+    assert environment["VICTORY_LOAD_DLLS"] == environment["KELVAROQ_LOAD_DLLS"]
+    assert environment["VICTORY_DATA_DIR"] == environment["KELVAROQ_DATA_DIR"]
+    assert report["launch"]["load_dlls_env"] == ["VICTORY_LOAD_DLLS", "KELVAROQ_LOAD_DLLS"]
+    assert report["launch"]["env_prefix"] == ["VICTORY_", "KELVAROQ_"]
+    assert "BENCHMARK_BOOT_FALLBACK" not in environment
+
+
+def test_other_port_variables(launch):
+    code, report = launch(
+        "complete", "--load-dlls-env", "OTHER_DLLS", "--env-prefix", "OTHER_", save=False
+    )
+    assert code == 0, report.get("reason")
+    [environment] = launch.environments
+    dlls = environment["OTHER_DLLS"].split(";")
+    assert [Path(dll).name for dll in dlls] == ["virage_boot.dll", "shvi_core.dll"]
+    assert "VICTORY_LOAD_DLLS" not in environment and "KELVAROQ_LOAD_DLLS" not in environment
+    assert environment["OTHER_DATA_DIR"] == environment["VICTORY_DATA_DIR"]
+    assert "KELVAROQ_DATA_DIR" not in environment
+
+
+@pytest.mark.parametrize(("mode", "number"), [("complete", 0), ("crash", 13)])
+def test_mods_dir_holds_the_loader_for_the_run_only(launch, tmp_path, monkeypatch, mode, number):
+    mods = tmp_path / "mods"
+    mods.mkdir()
+    (mods / "trainer.dll").write_text("theirs", encoding="utf-8")
+    monkeypatch.setenv("FAKE_MODS_DIR_CHECK", str(mods / "virage_loader.dll"))
+    code, report = launch(mode, "--mods-dir", str(mods), save=False)
+    assert code == number, report.get("reason")
+    [environment] = launch.environments
+    assert environment["BENCHMARK_BOOT_FALLBACK"] == "1"
+    assert report["launch"]["mods_dir"] == {
+        "path": str(mods.resolve()),
+        "present": ["trainer.dll"],
+        "added": ["virage_loader.dll"],
+    }
+    assert sorted(path.name for path in mods.iterdir()) == ["trainer.dll"]
+    assert (mods / "trainer.dll").read_text(encoding="utf-8") == "theirs"
+
+
+def test_mods_dir_left_over_loader_blocks_the_run(launch, tmp_path):
+    mods = tmp_path / "mods"
+    mods.mkdir()
+    (mods / "virage_loader.dll").write_text("old", encoding="utf-8")
+    with pytest.raises(SystemExit) as stopped:
+        launch("complete", "--mods-dir", str(mods), save=False)
+    assert stopped.value.code == 2
+    assert (mods / "virage_loader.dll").read_text(encoding="utf-8") == "old"
+
+
+def test_port_that_never_loads_the_hook(launch, monkeypatch):
+    speed_up_timeouts(monkeypatch, 100)
+    code, report = launch("no_hook", save=False)
+    assert (code, report["failure"]["code"]) == (20, "hook_not_loaded"), report["reason"]
 
 
 def test_unknown_track_is_a_usage_error():
