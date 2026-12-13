@@ -434,6 +434,26 @@ bool run_pass(const Events& events, shvi_entity_ref ped, N::Vec3 anchor, bool fi
     events.emit("pass", std::to_string(current_pass).c_str(), anchor);
     if (weather) set_weather(weather);
     std::optional<FrozenPlayer> frozen;
+    std::optional<ScriptCamera> script_camera;
+    std::optional<HiddenPlayer> hidden;
+    // Camera only (BENCHMARK_CAMERA_ONLY=1, set by the runner for a start without a save, camera
+    // motion): the screen shows the script camera at the start of the route from the beginning of
+    // the pass, the character hidden. It is still moved there, since the title streams the world
+    // around it, but it is never seen.
+    const bool camera_only = camera_motion && !observe_only && scenario_setting("BENCHMARK_CAMERA_ONLY", 0) == 1;
+    if (camera_only) {
+        const auto opening = recorded ? path.at(0).position : N::Vec3{start.x, start.y, start.z + 0.6f, 0};
+        const auto toward = points.size() > 1 ? points[1] : finish;
+        const auto opening_heading = recorded ? path.at(0).yaw : std::atan2(start.x - toward.x, toward.y - start.y);
+        script_camera.emplace(nullptr, opening, opening_heading);
+        if (*script_camera) script_camera->turn(opening_heading, recorded ? path.at(0).pitch : ScriptCamera::pitch);
+        if (!*script_camera) {
+            events.emit("error", script_camera->reason(), opening);
+            return false;
+        }
+        hidden.emplace(ped);
+        N::STREAMING::SET_FOCUS_POS_AND_VEL(opening, {0, 0, 0, 0});
+    }
     // Modified by Stellarr Studio: camera motion freezes the character once it is at the
     // start (below), as actor motion does, not before it is moved.
     if (!observe_only && !actor && !camera_motion) frozen.emplace(ped);
@@ -541,7 +561,6 @@ bool run_pass(const Events& events, shvi_entity_ref ped, N::Vec3 anchor, bool fi
     const auto face_route = [&](float heading) {
         N::ENTITY::SET_ENTITY_HEADING(ped, heading < 0 ? heading + 2 * std::numbers::pi_v<float> : heading);
     };
-    std::optional<ScriptCamera> script_camera;
     if (actor) {
         N::ENTITY::SET_ENTITY_ROTATION(ped, {0, 0, 0, 0}, 0, false);
         const auto initial_heading = heading_at(0);
@@ -560,15 +579,14 @@ bool run_pass(const Events& events, shvi_entity_ref ped, N::Vec3 anchor, bool fi
     const auto look_pitch = [&](double elapsed) {
         return recorded ? path.at(elapsed * path_scale).pitch : ScriptCamera::pitch;
     };
-    std::optional<HiddenPlayer> hidden;
     if (camera_motion) {
-        script_camera.emplace(nullptr, eye(flight_position(0)), heading_at(0));
+        if (!script_camera) script_camera.emplace(nullptr, eye(flight_position(0)), heading_at(0));
         if (*script_camera) script_camera->turn(heading_at(0), look_pitch(0));
         if (!*script_camera) {
             events.emit("error", script_camera->reason(), actual);
             return false;
         }
-        hidden.emplace(ped);
+        if (!hidden) hidden.emplace(ped);
         N::STREAMING::SET_FOCUS_POS_AND_VEL(flight_position(0), {0, 0, 0, 0});
     }
     if (actor && !script_camera) {

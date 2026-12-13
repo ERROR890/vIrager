@@ -43,6 +43,7 @@ def launch(tmp_path, monkeypatch, write_track):
             "port/victory.exe",
             "game/game.exe",
             "tools/shvi/shvi_core.dll",
+            "tools/shvi/virage_boot.dll",
             "tools/shvi/plugins/hello_engine.asi",
             "tools/shvi/natives/1794606036.json",
             "tools/shvi/scenarios/benchmark_flyover.asi",
@@ -56,13 +57,15 @@ def launch(tmp_path, monkeypatch, write_track):
     port = files["port/victory.exe"].resolve()
     real_popen = subprocess.Popen
     games = []
+    environments = []
 
     def popen(command, **options):
         assert command[0] == port
+        environments.append(options.get("env") or {})
         games.append(real_popen([sys.executable, FAKE_PORT, *command[1:]], **options))
         return games[-1]
 
-    def start(mode, *extra):
+    def start(mode, *extra, save=True):
         monkeypatch.setenv("FAKE_PORT_MODE", mode)
         arguments = {
             "--executable": port,
@@ -70,8 +73,9 @@ def launch(tmp_path, monkeypatch, write_track):
             "--tools": tmp_path / "tools",
             "--runs": tmp_path / "runs",
             "--track": write_track(),
-            "--save": tmp_path / "title/saves",
         }
+        if save:
+            arguments["--save"] = tmp_path / "title/saves"
         line = [str(part) for pair in arguments.items() for part in pair]
         monkeypatch.setattr(sys, "argv", ["record.py", *line, *extra])
         code = record.main()
@@ -79,6 +83,7 @@ def launch(tmp_path, monkeypatch, write_track):
         assert all(game.poll() is not None for game in games), "the game was left running"
         return code, json.loads(report.read_text(encoding="utf-8"))
 
+    start.environments = environments
     monkeypatch.setattr(record, "LoadMonitor", FakeMonitor)
     monkeypatch.setattr(record.subprocess, "Popen", popen)
     return start
@@ -100,6 +105,25 @@ def test_complete_run(launch):
     assert report["summary"]["fps_mean"] == pytest.approx(100)
     assert report["summary"]["fps_mean_of_passes"] == pytest.approx(100)
     assert len(report["track"]["sha256"]) == len(report["save_sha256"]) == 64
+
+
+def test_run_without_a_save_starts_directly(launch, monkeypatch):
+    monkeypatch.setenv("VICTORY_KEYS_FILE", "left over from another session")
+    code, report = launch("complete", save=False)
+    assert (code, report["status"]) == (0, "complete"), report.get("reason")
+    assert report["save_mode"] == "direct"
+    assert len(report["boot_dll_sha256"]) == 64
+    [environment] = launch.environments
+    run = Path(environment["BENCHMARK_RUN_DIR"])
+    # The boot DLL is loaded before ScriptHook, into an empty data folder of the run's own.
+    dlls = environment["VICTORY_LOAD_DLLS"].split(";")
+    assert [Path(dll).name for dll in dlls] == ["virage_boot.dll", "shvi_core.dll"]
+    assert environment["VICTORY_DATA_DIR"] == environment["KELVAROQ_DATA_DIR"] == str(run / "data")
+    assert environment["BENCHMARK_CAMERA_ONLY"] == "1"
+    # No input of any kind reaches the game.
+    assert environment["VICTORY_KEYS"] == environment["KELVAROQ_KEYS"] == ""
+    assert "VICTORY_KEYS_FILE" not in environment and "KELVAROQ_KEYS_FILE" not in environment
+    assert report["scenario"]["launch_retries"] == 0
 
 
 def test_background_load_contaminates_the_run(launch, monkeypatch):

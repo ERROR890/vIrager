@@ -172,6 +172,7 @@ inline N::Vec3 wait_for_player(const Events& events) {
     auto nudged = waiting;
     long long reported = 0;
     double best_stable = 0;
+    const bool camera_only = scenario_setting("BENCHMARK_CAMERA_ONLY", 0) == 1;
     while (events.since(waiting) < timeout) {
         if (!reported || events.since(reported) >= 2) {
             reported = ticks();
@@ -191,11 +192,13 @@ inline N::Vec3 wait_for_player(const Events& events) {
             wake_gameplay_camera();
             nudged = ticks();
         }
-        const auto candidate = in_game() ? player_position() : N::Vec3{};
+        // Camera only: the camera will not follow the character, so it need not be faded in, on
+        // the gameplay camera or still for a while: playing is enough.
+        const auto candidate = in_game() || (camera_only && N::PLAYER::IS_PLAYER_PLAYING(0)) ? player_position() : N::Vec3{};
         if (usable(candidate)) {
             if (!stable_since) stable_since = ticks();
             if (events.since(stable_since) > best_stable) best_stable = events.since(stable_since);
-            if (events.since(stable_since) >= 3) {
+            if (camera_only || events.since(stable_since) >= 3) {
                 anchor = candidate;
                 break;
             }

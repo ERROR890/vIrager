@@ -458,16 +458,23 @@ def wait_for_scenario(game, run, args, passes, monitor, report):
     waiting_for = "the game to load"
     saves = SaveWatch(run / "victory.log")
     loading = False
+    # A direct start takes no input at all: no key brings the game in, and the camera
+    # only mode has no gameplay camera to keep awake.
+    direct = report["save_mode"] == "direct"
     next_press = time.monotonic() + 2 * LAUNCH_RETRY_SECONDS
     # The game cuts to its idle camera after ~80 s without player input, and the
     # moves between passes count as none: tap the camera stick all session long,
     # from the moment the save is loaded.
-    nudge = min((s.camera_nudge_s for s in passes if s.camera_nudge_s), default=None)
+    nudge = (
+        None
+        if direct
+        else min((s.camera_nudge_s for s in passes if s.camera_nudge_s), default=None)
+    )
     next_nudge = None
     while time.monotonic() < deadline:
         if not loading and not events:
             loading = game_is_loading(run / "shvi/shvi.log")
-            if not loading and time.monotonic() >= next_press:
+            if not loading and not direct and time.monotonic() >= next_press:
                 press_enter(run)
                 report["scenario"]["launch_retries"] += 1
                 next_press = time.monotonic() + LAUNCH_RETRY_SECONDS
@@ -767,6 +774,8 @@ def record(args, passes):
     }
     scenario_plugin = check_file(hook / "scenarios/benchmark_flyover.asi")
     save = args.save.resolve(strict=True) if args.save else None
+    # Without a save the game is started straight into the world by virage_boot.dll.
+    boot_dll = None if save else check_file(hook / "virage_boot.dll")
     if save and (not save.is_dir() or save.name.lower() != "saves"):
         raise ValueError("--save must point to <Victory data>/<title id>/saves")
     title_settings = args.title_settings.resolve(strict=True) if args.title_settings else None
@@ -804,7 +813,7 @@ def record(args, passes):
             "title_args": args.title_arg,
             "environment_keys": sorted(first.port_environment),
         },
-        "save_mode": "snapshot" if save else "launcher_default",
+        "save_mode": "snapshot" if save else "direct",
         "metrics": {"schema": 1, "directory": "metrics", "clock": "qpc_ns"},
         "track": {"name": first.track, "sha256": first.track_sha256},
         "scenario": {"expected_anchor": first.anchor, "events": []},
@@ -859,6 +868,13 @@ def record(args, passes):
                     json.dumps(copied).encode("utf-8")
                 ).hexdigest()
             environment["VICTORY_DATA_DIR"] = str(run / "data")
+        else:
+            # Direct start: an empty data folder of the run's own, so no save or profile
+            # of the player's is read, and the boot DLL skips the startup screens and the
+            # prologue (plugins/virage_boot.cpp).
+            (run / "data").mkdir()
+            environment["VICTORY_DATA_DIR"] = str(run / "data")
+            report["boot_dll_sha256"] = digest(boot_dll)
         shutil.copytree(hook, run / "shvi")
         (run / "shvi/plugins/hello_engine.asi").unlink()
         # A log left by an earlier use of the tools would read as this game loading.
@@ -866,7 +882,12 @@ def record(args, passes):
         shutil.copy2(scenario_plugin, run / "shvi/plugins")
         environment.update(
             VICTORY_GAME_DIR=str(game_exe.parent),
-            VICTORY_LOAD_DLLS=str(run / "shvi" / "shvi_core.dll"),
+            VICTORY_LOAD_DLLS=";".join(
+                [
+                    *([str(run / "shvi" / "virage_boot.dll")] if boot_dll else []),
+                    str(run / "shvi" / "shvi_core.dll"),
+                ]
+            ),
             BENCHMARK_SHVI_ROOT=str(run),
             BENCHMARK_FRAME_FILE=str(raw_frames),
             BENCHMARK_SCENARIO_STARTUP_TIMEOUT=str(args.startup_timeout),
@@ -877,12 +898,21 @@ def record(args, passes):
         )
         for index, settings in enumerate(passes, 1):
             environment.update(pass_environment(index, settings, run))
-        launch_keys = "10:Enter"
-        environment.update(VICTORY_CONTROLS="keyboard", VICTORY_KEYS=launch_keys)
+        if boot_dll:
+            # Direct start: the script camera shows the route from the first frame of each
+            # pass, the hidden character only keeps the world streaming around it.
+            environment["BENCHMARK_CAMERA_ONLY"] = "1"
+        # A save loads behind the title screen, which one Enter passes; a direct start
+        # has none and takes no input at all.
+        environment.update(VICTORY_CONTROLS="keyboard", VICTORY_KEYS="" if boot_dll else "10:Enter")
         for setting in ("VICTORY_KEYS_FROM", "VICTORY_INPUT_REPLAY"):
             environment.pop(setting, None)
         (run / "flight-input.txt").touch()
-        environment["VICTORY_KEYS_FILE"] = str(run / "flight-input.txt")
+        if boot_dll:
+            for prefix in ("VICTORY", "KELVAROQ"):
+                environment.pop(f"{prefix}_KEYS_FILE", None)
+        else:
+            environment["VICTORY_KEYS_FILE"] = str(run / "flight-input.txt")
         report["scenario"]["launch_retries"] = 0
         if any(settings.camera_nudge_s for settings in passes):
             report["scenario"]["camera_nudge_s"] = min(
