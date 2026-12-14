@@ -67,6 +67,15 @@ constexpr std::uint32_t kPrologueScripts[] = {
     0x71BD9CF7,  // started with introprologue
 };
 
+// The save catalogue: the call that lists the saves found at boot returns none, so the game
+// starts a new game whatever saves the port gives it (and reads none of their headers).
+constexpr std::uint32_t kSaveCatalog = 0x28D12FB;
+constexpr std::uint8_t kSaveCatalogBytes[] = {0xE8, 0x2C, 0xE3, 0xD0, 0x02};
+constexpr std::uint8_t kSaveCatalogEmpty[] = {0x31, 0xC0, 0x90, 0x90, 0x90};  // xor eax, eax
+// The HUD render stage (bracketed by the `hud` hash): skipping its call hides the gameplay
+// HUD (area names, status bars, radar), the world is drawn as before.
+constexpr std::uint32_t kHudRender = 0xFDAD31;
+constexpr std::uint8_t kHudRenderBytes[] = {0xE8, 0x5A, 0xAC, 0x2D, 0x02};
 constexpr std::uint32_t kScriptFadeOut = 0x3CE15F0;
 constexpr std::uint8_t kScriptFadeOutBytes[] = {0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x70};
 
@@ -120,20 +129,23 @@ bool install() {
         !matches(kPhase13Wait, kPhase13WaitBytes, sizeof kPhase13WaitBytes, "phase 13 wait") ||
         !matches(kSubmitGraph, kSubmitGraphBytes, sizeof kSubmitGraphBytes, "front-end graph") ||
         !matches(kStartScriptStub, kStartScriptStubBytes, sizeof kStartScriptStubBytes, "start-script stub") ||
-        !matches(kScriptFadeOut, kScriptFadeOutBytes, sizeof kScriptFadeOutBytes, "script fade out")) {
+        !matches(kScriptFadeOut, kScriptFadeOutBytes, sizeof kScriptFadeOutBytes, "script fade out") ||
+        !matches(kSaveCatalog, kSaveCatalogBytes, sizeof kSaveCatalogBytes, "save catalogue") ||
+        !matches(kHudRender, kHudRenderBytes, sizeof kHudRenderBytes, "HUD render")) {
         return false;
     }
     const std::uint8_t jump = 0xEB;
     const std::uint8_t nop5[] = {0x0F, 0x1F, 0x44, 0x00, 0x00};
     const std::uint8_t ret = 0xC3;
     if (!write(kPhase3Wait + 2, &jump, 1) || !write(kPhase13Wait + 2, &jump, 1) ||
-        !write(kSubmitGraph, nop5, sizeof nop5) || !write(kScriptFadeOut, &ret, 1)) {
+        !write(kSubmitGraph, nop5, sizeof nop5) || !write(kScriptFadeOut, &ret, 1) ||
+        !write(kSaveCatalog, kSaveCatalogEmpty, sizeof kSaveCatalogEmpty) || !write(kHudRender, nop5, sizeof nop5)) {
         return false;
     }
     HANDLE thread = CreateThread(nullptr, 0, wrap_start_script, nullptr, 0, nullptr);
     if (thread == nullptr) return false;
     CloseHandle(thread);
-    std::fprintf(stderr, "virage_boot: startup screens and script fade-outs disabled\n");
+    std::fprintf(stderr, "virage_boot: startup screens, script fade-outs, saves and HUD disabled\n");
     return true;
 }
 
