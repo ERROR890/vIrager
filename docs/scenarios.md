@@ -22,15 +22,10 @@ that finished before keep their results.
 
 ~~~toml
 [route]
-motion = "actor"
+motion = "camera"
 start = [1876, 1611, 13]
 waypoints = [[1874, 1549, 13.94], [1871, 1470, 13.94]]
 end = [1874, 1125, 13.94]
-step_ms = 500
-
-[start_state]
-position = [2010.0856, 1596.4576, 25.2467]
-radius_m = 25
 ~~~
 
 `start`, `waypoints` and `end` are ordered world coordinates `[x, y, z]`.
@@ -39,30 +34,18 @@ Set Z for the intended route altitude. Supply up to 14 intermediate points.
 `step_ms` to 100–1000 ms in these modes; smooth also accepts 0 for updates on
 every ScriptHook tick.
 
-### Actor or camera: which one to choose
+### Camera mode
 
-**Actor mode is deprecated.** Use `motion = "camera"` for new tracks and the
-[VIrage reference](../tracks/virage-reference.toml) for comparisons. Actor
-mode stays for tracks that still use it; `record.py` prints a
-warning when a track uses it.
+`motion = "camera"` is the default. Only the view moves: the character stays
+hidden where the pass started, a scripted camera is placed on the route at
+every tick and the world streams around it (VIrage moves the streaming focus
+with it). The view moves by the average frame time, so the speed on screen
+stays steady when frame times vary. `step_ms` (50–1000) is accepted and
+ignored. Checks: view on the route (6 m during the flight, 2 m at
+checkpoints) and screen faded in. Telemetry: `p<pass>-flight-camera.csv`.
 
-Two modes fly the route on the frame clock. They measure the same route at the
-same speed, but they do not move the same thing.
-
-| | `motion = "actor"` | `motion = "camera"` |
-| --- | --- | --- |
-| What moves | The character, with the view held behind it | Only the view; the character stays hidden where the pass started |
-| Picture | Can stutter: the character moves after physics and the view can be one frame late | Smooth: the view is placed directly on every ScriptHook tick |
-| World around the route | Streams around the character, as in normal play | Streams around the view (VIrage moves the streaming focus with it) |
-| Checks | Height above ground (3–30 m), camera close to the character, route error | View on the route (6 m during the flight, 2 m at checkpoints), screen faded in |
-| Telemetry | `p<pass>-flight-actor.csv` | `p<pass>-flight-camera.csv` |
-| Needs | ScriptHook post-physics callback | ScriptHook VI ABI 1.10 or later (`script_owner_tick`) and the camera natives |
-| Use it for | Load that depends on the player: the character, physics around them, streaming as in play | Comparing frame rates and frame times between machines and builds |
-
-Both modes move by the average frame time, so the speed on screen stays steady
-when frame times vary. Both accept `step_ms` (50–1000) but ignore it. After a
-slowdown the actor can trail the clock by a few metres, and then catches up
-gradually. The camera follows the clock directly.
+`motion = "actor"`, which moved the character itself, no longer works on this
+game build. Tracks that still say `actor` load and are flown by the camera.
 
 The camera-only flight is the approach of
 [GTAVI-Bench](https://github.com/Kiloutre/GTAVI-Bench). VIrage uses none of its
@@ -71,13 +54,10 @@ patching the game. Results from the two modes are not comparable. The report
 records the mode in the route settings and in the scenario id
 (`camera-flyover-v1` for the camera).
 
-In actor mode the scripted camera is attached behind the character and turned
-along the route on every frame, so every run frames the same picture. Without
-ABI 1.10 or the camera natives the actor flight steers the game's own camera,
-as before, and `scenario.jsonl` records why in a `setup` event:
-`script_camera_no_owner_tick_in_host`, `script_camera_native_missing`,
-`script_camera_no_owner_tick` or `script_camera_not_created`. Camera mode has
-no fallback: the same reasons stop the pass with an `error` event.
+Camera mode needs ScriptHook VI ABI 1.10 or later and the camera natives.
+When the scripted camera cannot be created the pass stops with an `error`
+event: `script_camera_no_owner_tick_in_host`, `script_camera_native_missing`,
+`script_camera_no_owner_tick` or `script_camera_not_created`.
 
 In camera mode the pedestrian and vehicle counts in `scenario.jsonl` are taken
 around the view. ScriptHook is used as it is upstream: VIrage only adds the
@@ -119,9 +99,9 @@ day, 30 s of night, 30 s of day, then night to the end. Set `trace = true`
 for movement tracing and a hang dump if presentation stalls.
 
 Without player input, the game cuts to its cinematic idle camera after about
-76–86 seconds; the actor flight and the moves between passes count as no
+76–86 seconds; the flight and the moves between passes count as no
 input. Set `camera_nudge_s = 25` (5–600) to tap the right stick left then
-right for 0.15 s each every that many seconds, from the moment the save is
+right for 0.15 s each every that many seconds, from the moment the game is
 loaded until the run ends, flights and moves between passes alike. When
 passes set different intervals, the shortest one applies. The taps go through
 Victory's emulated pad (`VICTORY_KEYS_FILE`), so the game counts them as
@@ -148,8 +128,7 @@ scene. The files live in `BENCHMARK_SCOUT_DIR`.
 The reference zones were made this way: start marked on the ground, the
 route 12 m above it, the arrival 300 m ahead along the camera's direction,
 both checked in the air. Where the ground drops, the route descends so that
-it stays about 12 m above the ground at both ends; the actor flight stops the
-run outside 3–30 m above ground.
+it stays about 12 m above the ground at both ends.
 
 ### A zone from a recorded camera path
 
@@ -259,8 +238,7 @@ track = "zones/downtown-high"
   or the same pass twice, is rejected.
 - `[override]` imposes `camera_nudge_s`, `pedestrian_density`,
   `vehicle_density` or `trace` on every included pass, and `motion` on every
-  included route (for example `motion = "camera"` to fly actor zones with the
-  camera alone). When tracks are nested, the outermost one wins.
+  included route (for example `motion = "camera"`). When tracks are nested, the outermost one wins.
 - `[environment]` adds variables to every included pass and wins over theirs.
   Since all passes share one launch, the included tracks must end up with the
   same variables.

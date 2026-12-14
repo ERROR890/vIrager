@@ -20,6 +20,7 @@ from itertools import pairwise
 from pathlib import Path
 from uuid import uuid4
 
+from virage.inject import inject
 from virage.track_config import camera_path_csv, read_track
 
 # True in virage.exe, the runner packaged with its own Python.
@@ -52,8 +53,16 @@ def title_settings_files(root):
 
 
 PORT_SETTINGS = ("GAME_DIR", "DATA_DIR", "CACHE_DIR", "KEYS", "KEYS_FILE")
+
+
 # Victory and Kelvaroq read the DLL list and their settings under these names; other ports
 # take --load-dlls-env, --env-prefix or --mods-dir (docs/usage.md, "Other ports").
+def rust_flight() -> bool:
+    """virage.dll flies the route and captures frames itself, without ScriptHook VI or its
+    plugins. --scripthook (or VIRAGE_FLIGHT=0) keeps the former ScriptHook plugins."""
+    return os.environ.get("VIRAGE_FLIGHT", "1") != "0"
+
+
 DEFAULT_LOAD_DLLS_ENV = ("VICTORY_LOAD_DLLS", "KELVAROQ_LOAD_DLLS")
 DEFAULT_ENV_PREFIXES = ("VICTORY_", "KELVAROQ_")
 # ScriptHook writes shvi/shvi.log as it starts: without it after this long, the port did
@@ -460,7 +469,8 @@ def wait_for_scenario(game, run, args, passes, monitor, report):
     )
     next_nudge = None
     hook_deadline = time.monotonic() + HOOK_TIMEOUT_SECONDS
-    hook_log = run / "shvi/shvi.log"
+    # The Rust flyover runs without ScriptHook: its scenario.jsonl says it loaded.
+    hook_log = event_file if rust_flight() else run / "shvi/shvi.log"
     while time.monotonic() < deadline:
         if hook_deadline and hook_log.is_file():
             hook_deadline = None
@@ -672,9 +682,7 @@ def pass_report(index, settings):
         route["requested_speed_mps"] = settings.requested_speed_mps
     if settings.densities:
         route.update(settings.densities)
-    if settings.flight_motion == "actor":
-        route.update(altitude_agl_m=[3, 30], route_tolerance_m=6, checkpoint_tolerance_m=2)
-    elif settings.flight_motion == "camera":
+    if settings.flight_motion == "camera":
         route.update(route_tolerance_m=6, checkpoint_tolerance_m=2)
     if settings.flight_path is not None:
         route["path"] = {
@@ -686,9 +694,7 @@ def pass_report(index, settings):
         "name": settings.pass_name,
         "id": "camera-path-v1"
         if settings.flight_path is not None
-        else {"actor": "actor-flyover-v1", "camera": "camera-flyover-v1"}.get(
-            settings.flight_motion, "flyover-v4"
-        ),
+        else {"camera": "camera-flyover-v1"}.get(settings.flight_motion, "flyover-v4"),
         "requested_seconds": settings.seconds,
         "route": route,
     }
@@ -715,8 +721,8 @@ def pass_environment(index, settings, run):
         "FLIGHT_FROM_SPAWN": 0,
         "FLIGHT_INPUT": 0,
         "FLIGHT_INPUT_REPOSITION": 0,
-        "FLIGHT_SMOOTH": int(settings.flight_motion in {"smooth", "actor", "camera"}),
-        "FLIGHT_ACTOR": int(settings.flight_motion == "actor"),
+        "FLIGHT_SMOOTH": int(settings.flight_motion in {"smooth", "camera"}),
+        "FLIGHT_ACTOR": 0,
         "FLIGHT_CAMERA": int(settings.flight_motion == "camera"),
         "FLIGHT_HOUR": settings.flight_hour,
         "FLIGHT_HOUR_AFTER_HALF": (
@@ -745,9 +751,9 @@ def pass_environment(index, settings, run):
 
 
 def add_loader(hook, mods_dir, report):
-    """Puts virage_loader.dll in the port's mods folder for this run; nothing else changes."""
+    """Puts virage.dll in the port's mods folder for this run; nothing else changes."""
     present = sorted(path.name for path in mods_dir.iterdir())
-    target = mods_dir / "virage_loader.dll"
+    target = mods_dir / "virage.dll"
     report["launch"]["mods_dir"] = {"path": str(mods_dir), "present": present, "added": []}
     if present:
         print(
@@ -756,7 +762,7 @@ def add_loader(hook, mods_dir, report):
             file=sys.stderr,
             flush=True,
         )
-    shutil.copy2(check_file(hook / "virage_loader.dll"), target)
+    shutil.copy2(check_file(hook / "virage.dll"), target)
     report["launch"]["mods_dir"]["added"].append(target.name)
 
 
@@ -793,8 +799,8 @@ def record(args, passes):
         "hook_patch": hook_revision[1],
     }
     scenario_plugin = check_file(hook / "scenarios/benchmark_flyover.asi")
-    # The game is always started with no save, straight into the world, by virage_boot.dll.
-    boot_dll = check_file(hook / "virage_boot.dll")
+    # The game is always started with no save, straight into the world, by virage.dll.
+    boot_dll = check_file(hook / "virage.dll")
     title_settings = args.title_settings.resolve(strict=True) if args.title_settings else None
     if title_settings and not title_settings_files(title_settings):
         raise ValueError(f"--title-settings: no game or profile settings in {title_settings}")
@@ -803,7 +809,7 @@ def record(args, passes):
     mods_dir = args.mods_dir.resolve(strict=True) if args.mods_dir else None
     if mods_dir and not mods_dir.is_dir():
         raise ValueError(f"--mods-dir: not a folder: {mods_dir}")
-    if mods_dir and (left := sorted(p.name for p in mods_dir.glob("virage_*"))):
+    if mods_dir and (left := sorted(p.name for p in mods_dir.glob("virage*.dll"))):
         raise ValueError(
             f"--mods-dir: {', '.join(left)} left by an earlier run in {mods_dir}; "
             "delete it, with the port closed, then start again"
@@ -830,7 +836,11 @@ def record(args, passes):
             "background_cpu_percent": args.max_background_cpu,
             "background_gpu_engine_percent": args.max_background_gpu,
         },
-        "frame_source": "ScriptHook VI DXGI Present/Present1 entry, dominant swap chain",
+        "frame_source": (
+            "virage.dll DXGI Present/Present1 vtable, dominant swap chain"
+            if rust_flight()
+            else "ScriptHook VI DXGI Present/Present1 entry, dominant swap chain"
+        ),
         "launch": {
             "launcher": "victory",
             "args": args.target_arg,
@@ -895,9 +905,12 @@ def record(args, passes):
         # A log left by an earlier use of the tools would read as this game loading.
         (run / "shvi/shvi.log").unlink(missing_ok=True)
         shutil.copy2(scenario_plugin, run / "shvi/plugins")
-        dll_list = ";".join(
-            [str(run / "shvi" / "virage_boot.dll"), str(run / "shvi" / "shvi_core.dll")]
-        )
+        dlls = [run / "shvi" / "virage.dll"]
+        if not rust_flight():
+            dlls.append(run / "shvi" / "shvi_core.dll")
+        else:
+            report["launch"]["rust_flight"] = True
+        dll_list = ";".join(map(str, dlls))
         environment.update(
             VICTORY_GAME_DIR=str(game_exe.parent),
             BENCHMARK_SHVI_ROOT=str(run),
@@ -914,7 +927,9 @@ def record(args, passes):
         # The script camera shows the route from the first frame of each pass; the hidden
         # character only keeps the world streaming around it.
         environment["BENCHMARK_CAMERA_ONLY"] = "1"
-        # The boot DLL (plugins/virage_boot.cpp) skips the startup screens: no key is needed.
+        # virage.dll flies the route only when told to: the --scripthook path loads it too.
+        environment["VIRAGE_FLIGHT"] = "1" if rust_flight() else "0"
+        # The boot DLL (crates/virage) skips the startup screens: no key is needed.
         environment.update(VICTORY_CONTROLS="keyboard", VICTORY_KEYS="")
         for setting in ("VICTORY_KEYS_FROM", "VICTORY_INPUT_REPLAY"):
             environment.pop(setting, None)
@@ -937,6 +952,11 @@ def record(args, passes):
             environment.pop(f"{prefix}LOAD_DLLS", None)
         for name in load_dlls_env:
             environment[name] = dll_list
+        if args.inject:
+            for name in load_dlls_env:
+                environment.pop(name, None)
+            environment["BENCHMARK_BOOT_FALLBACK"] = "1"
+            report["launch"]["inject"] = True
         if mods_dir:
             add_loader(hook, mods_dir, report)
             added = report["launch"]["mods_dir"]["added"]
@@ -978,6 +998,11 @@ def record(args, passes):
             game = subprocess.Popen(
                 command, env=environment, cwd=run, stdout=game_log, stderr=subprocess.STDOUT
             )
+            if args.inject:
+                try:
+                    inject(game.pid, str(hook / "virage.dll"))
+                except OSError as error:
+                    raise RunFailure("hook_not_loaded", str(error)) from error
             disturbed = wait_for_scenario(game, run, args, passes, monitor, report)
             report["status"] = "contaminated" if disturbed else "complete"
     except KeyboardInterrupt:
@@ -1088,7 +1113,7 @@ def main():
         "--victory",
         type=Path,
         required=True,
-        help="Port executable with hosted ScriptHook support",
+        help="Port executable that runs the game (Victory, the Kelvaroq engine or another)",
     )
     parser.add_argument(
         "--game",
@@ -1102,8 +1127,15 @@ def main():
         help="A title data folder (<data>/<title id>) whose game and profile settings "
         "(settings.ini, storage/settings, profile settings) the run starts with; no save is taken",
     )
-    parser.add_argument("--tools", type=Path, default=DEFAULT_TOOLS)
-    parser.add_argument("--runs", type=Path, default=Path("runs"))
+    parser.add_argument(
+        "--tools",
+        type=Path,
+        default=DEFAULT_TOOLS,
+        help="Folder of the built tools (prepare_tools.py)",
+    )
+    parser.add_argument(
+        "--runs", type=Path, default=Path("runs"), help="Folder the run folders go in"
+    )
     parser.add_argument("--cache", type=Path, help="Override Victory's derived data directory")
     parser.add_argument(
         "--arg",
@@ -1135,14 +1167,48 @@ def main():
     parser.add_argument(
         "--mods-dir",
         type=Path,
-        help="Folder whose DLLs the port loads by itself: virage_loader.dll goes there for "
+        help="Folder whose DLLs the port loads by itself: virage.dll goes there for "
         "the run and is removed after it",
     )
-    parser.add_argument("--startup-timeout", type=int, default=300)
-    parser.add_argument("--idle-timeout", type=int, default=30)
-    parser.add_argument("--max-background-cpu", type=float, default=15)
-    parser.add_argument("--max-background-gpu", type=float, default=20)
+    parser.add_argument(
+        "--inject",
+        action="store_true",
+        help="Load virage.dll into the port from the runner, for a port that loads no DLLs",
+    )
+    parser.add_argument(
+        "--scripthook",
+        action="store_true",
+        help="Fly with ScriptHook VI and the C++ plugins, as before 0.6, instead of virage.dll",
+    )
+    parser.add_argument(
+        "--startup-timeout",
+        type=int,
+        default=300,
+        help="Seconds the game may take to reach the first flight event",
+    )
+    parser.add_argument(
+        "--idle-timeout",
+        type=int,
+        default=30,
+        help="Seconds to wait for the PC to be idle before launching",
+    )
+    parser.add_argument(
+        "--max-background-cpu",
+        type=float,
+        default=15,
+        help="Highest total CPU %% from other programs before and during the run",
+    )
+    parser.add_argument(
+        "--max-background-gpu",
+        type=float,
+        default=20,
+        help="Highest busiest-GPU-engine %% from other programs before and during the run",
+    )
     args = parser.parse_args()
+    if args.inject and args.mods_dir:
+        parser.error("--inject and --mods-dir both load virage.dll: use one")
+    if args.scripthook:
+        os.environ["VIRAGE_FLIGHT"] = "0"
     if args.startup_timeout < 1 or args.idle_timeout < 1:
         parser.error("Timeouts must be positive")
     if not all(0 <= value <= 100 for value in (args.max_background_cpu, args.max_background_gpu)):
@@ -1173,12 +1239,6 @@ def main():
             )
             print(f"Track {settings.track}: pass {index}/{len(passes)} {name}", flush=True)
         print(expected_duration(passes), flush=True)
-        if any(settings.flight_motion == "actor" for settings in passes):
-            print(
-                'Deprecated: motion = "actor" moves the character and can stutter. '
-                'Use motion = "camera" (track virage-reference); see docs/scenarios.md.',
-                flush=True,
-            )
         return record(args, passes)
     except (ValueError, OSError, OverflowError) as error:
         parser.exit(EXIT_CODES["usage"], f"{error}\n")

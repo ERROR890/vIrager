@@ -37,14 +37,15 @@ class FakeMonitor:
 @pytest.fixture
 def launch(tmp_path, monkeypatch, write_track):
     """Run record.py's command line; returns its exit code and run.json."""
+    # --scripthook writes VIRAGE_FLIGHT=0 into os.environ: set it here so it is undone.
+    monkeypatch.setenv("VIRAGE_FLIGHT", "1")
     files = {
         name: tmp_path / name
         for name in (
             "port/victory.exe",
             "game/game.exe",
             "tools/shvi/shvi_core.dll",
-            "tools/shvi/virage_boot.dll",
-            "tools/shvi/virage_loader.dll",
+            "tools/shvi/virage.dll",
             "tools/shvi/plugins/hello_engine.asi",
             "tools/shvi/natives/1794606036.json",
             "tools/shvi/scenarios/benchmark_flyover.asi",
@@ -120,9 +121,9 @@ def test_title_settings_without_the_save(launch, tmp_path):
     assert not (title / "saves/slot").exists()
 
 
-def test_run_without_a_save_starts_directly(launch, monkeypatch):
+def test_scripthook_run_starts_directly(launch, monkeypatch):
     monkeypatch.setenv("VICTORY_KEYS_FILE", "left over from another session")
-    code, report = launch("complete")
+    code, report = launch("complete", "--scripthook")
     assert (code, report["status"]) == (0, "complete"), report.get("reason")
     assert report["save_mode"] == "direct"
     assert len(report["boot_dll_sha256"]) == 64
@@ -130,12 +131,26 @@ def test_run_without_a_save_starts_directly(launch, monkeypatch):
     run = Path(environment["BENCHMARK_RUN_DIR"])
     # The boot DLL is loaded before ScriptHook, into an empty data folder of the run's own.
     dlls = environment["VICTORY_LOAD_DLLS"].split(";")
-    assert [Path(dll).name for dll in dlls] == ["virage_boot.dll", "shvi_core.dll"]
+    assert [Path(dll).name for dll in dlls] == ["virage.dll", "shvi_core.dll"]
     assert environment["VICTORY_DATA_DIR"] == environment["KELVAROQ_DATA_DIR"] == str(run / "data")
     assert environment["BENCHMARK_CAMERA_ONLY"] == "1"
+    assert environment["VIRAGE_FLIGHT"] == "0"
     # No input of any kind reaches the game.
     assert environment["VICTORY_KEYS"] == environment["KELVAROQ_KEYS"] == ""
     assert "VICTORY_KEYS_FILE" not in environment and "KELVAROQ_KEYS_FILE" not in environment
+
+
+def test_rust_flight_loads_virage_dll_alone(launch):
+    # The default: the fake port writes scenario.jsonl itself, as virage.dll does.
+    code, report = launch("complete")
+    assert (code, report["status"]) == (0, "complete"), report.get("reason")
+    assert report["launch"]["rust_flight"] is True
+    [environment] = launch.environments
+    assert environment["VIRAGE_FLIGHT"] == "1"
+    assert report["frame_source"].startswith("virage.dll")
+    [environment] = launch.environments
+    dlls = environment["VICTORY_LOAD_DLLS"].split(";")
+    assert [Path(dll).name for dll in dlls] == ["virage.dll"]
 
 
 def test_background_load_contaminates_the_run(launch, monkeypatch):
@@ -200,8 +215,7 @@ def test_other_port_variables(launch):
     code, report = launch("complete", "--load-dlls-env", "OTHER_DLLS", "--env-prefix", "OTHER_")
     assert code == 0, report.get("reason")
     [environment] = launch.environments
-    dlls = environment["OTHER_DLLS"].split(";")
-    assert [Path(dll).name for dll in dlls] == ["virage_boot.dll", "shvi_core.dll"]
+    assert [Path(dll).name for dll in environment["OTHER_DLLS"].split(";")] == ["virage.dll"]
     assert "VICTORY_LOAD_DLLS" not in environment and "KELVAROQ_LOAD_DLLS" not in environment
     assert environment["OTHER_DATA_DIR"] == environment["VICTORY_DATA_DIR"]
     assert "KELVAROQ_DATA_DIR" not in environment
@@ -212,7 +226,7 @@ def test_mods_dir_holds_the_loader_for_the_run_only(launch, tmp_path, monkeypatc
     mods = tmp_path / "mods"
     mods.mkdir()
     (mods / "trainer.dll").write_text("theirs", encoding="utf-8")
-    monkeypatch.setenv("FAKE_MODS_DIR_CHECK", str(mods / "virage_loader.dll"))
+    monkeypatch.setenv("FAKE_MODS_DIR_CHECK", str(mods / "virage.dll"))
     code, report = launch(mode, "--mods-dir", str(mods))
     assert code == number, report.get("reason")
     [environment] = launch.environments
@@ -220,7 +234,7 @@ def test_mods_dir_holds_the_loader_for_the_run_only(launch, tmp_path, monkeypatc
     assert report["launch"]["mods_dir"] == {
         "path": str(mods.resolve()),
         "present": ["trainer.dll"],
-        "added": ["virage_loader.dll"],
+        "added": ["virage.dll"],
     }
     assert sorted(path.name for path in mods.iterdir()) == ["trainer.dll"]
     assert (mods / "trainer.dll").read_text(encoding="utf-8") == "theirs"
@@ -229,11 +243,11 @@ def test_mods_dir_holds_the_loader_for_the_run_only(launch, tmp_path, monkeypatc
 def test_mods_dir_left_over_loader_blocks_the_run(launch, tmp_path):
     mods = tmp_path / "mods"
     mods.mkdir()
-    (mods / "virage_loader.dll").write_text("old", encoding="utf-8")
+    (mods / "virage.dll").write_text("old", encoding="utf-8")
     with pytest.raises(SystemExit) as stopped:
         launch("complete", "--mods-dir", str(mods))
     assert stopped.value.code == 2
-    assert (mods / "virage_loader.dll").read_text(encoding="utf-8") == "old"
+    assert (mods / "virage.dll").read_text(encoding="utf-8") == "old"
 
 
 def test_port_that_never_loads_the_hook(launch, monkeypatch):
@@ -249,3 +263,26 @@ def test_unknown_track_is_a_usage_error():
         capture_output=True,
     )
     assert result.returncode == 2
+
+
+def test_inject_loads_virage_dll_from_the_runner(launch, monkeypatch):
+    calls = []
+    monkeypatch.setattr("virage.record.inject", lambda pid, dll: calls.append((pid, dll)))
+    code, report = launch("complete", "--inject")
+    assert code == 0, report.get("reason")
+    [environment] = launch.environments
+    # The port gets no DLL list: the runner loads virage.dll itself.
+    assert "VICTORY_LOAD_DLLS" not in environment and "KELVAROQ_LOAD_DLLS" not in environment
+    assert environment["BENCHMARK_BOOT_FALLBACK"] == "1"
+    assert report["launch"]["inject"] is True
+    [(pid, dll)] = calls
+    assert pid > 0 and dll.endswith("virage.dll")
+
+
+def test_failed_injection_is_hook_not_loaded(launch, monkeypatch):
+    def refuse(pid, dll):
+        raise OSError("refused")
+
+    monkeypatch.setattr("virage.record.inject", refuse)
+    code, report = launch("complete", "--inject")
+    assert report["failure"]["code"] == "hook_not_loaded"
