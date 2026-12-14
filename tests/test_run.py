@@ -37,6 +37,8 @@ class FakeMonitor:
 @pytest.fixture
 def launch(tmp_path, monkeypatch, write_track):
     """Run record.py's command line; returns its exit code and run.json."""
+    # --scripthook writes VIRAGE_FLIGHT=0 into os.environ: set it here so it is undone.
+    monkeypatch.setenv("VIRAGE_FLIGHT", "1")
     files = {
         name: tmp_path / name
         for name in (
@@ -119,9 +121,9 @@ def test_title_settings_without_the_save(launch, tmp_path):
     assert not (title / "saves/slot").exists()
 
 
-def test_run_without_a_save_starts_directly(launch, monkeypatch):
+def test_scripthook_run_starts_directly(launch, monkeypatch):
     monkeypatch.setenv("VICTORY_KEYS_FILE", "left over from another session")
-    code, report = launch("complete")
+    code, report = launch("complete", "--scripthook")
     assert (code, report["status"]) == (0, "complete"), report.get("reason")
     assert report["save_mode"] == "direct"
     assert len(report["boot_dll_sha256"]) == 64
@@ -132,17 +134,19 @@ def test_run_without_a_save_starts_directly(launch, monkeypatch):
     assert [Path(dll).name for dll in dlls] == ["virage.dll", "shvi_core.dll"]
     assert environment["VICTORY_DATA_DIR"] == environment["KELVAROQ_DATA_DIR"] == str(run / "data")
     assert environment["BENCHMARK_CAMERA_ONLY"] == "1"
+    assert environment["VIRAGE_FLIGHT"] == "0"
     # No input of any kind reaches the game.
     assert environment["VICTORY_KEYS"] == environment["KELVAROQ_KEYS"] == ""
     assert "VICTORY_KEYS_FILE" not in environment and "KELVAROQ_KEYS_FILE" not in environment
 
 
-def test_rust_flight_loads_virage_dll_alone(launch, monkeypatch):
-    # The fake port writes scenario.jsonl itself, as virage.dll does in this mode.
-    monkeypatch.setenv("VIRAGE_FLIGHT", "1")
+def test_rust_flight_loads_virage_dll_alone(launch):
+    # The default: the fake port writes scenario.jsonl itself, as virage.dll does.
     code, report = launch("complete")
     assert (code, report["status"]) == (0, "complete"), report.get("reason")
     assert report["launch"]["rust_flight"] is True
+    [environment] = launch.environments
+    assert environment["VIRAGE_FLIGHT"] == "1"
     assert report["frame_source"].startswith("virage.dll")
     [environment] = launch.environments
     dlls = environment["VICTORY_LOAD_DLLS"].split(";")
@@ -211,8 +215,7 @@ def test_other_port_variables(launch):
     code, report = launch("complete", "--load-dlls-env", "OTHER_DLLS", "--env-prefix", "OTHER_")
     assert code == 0, report.get("reason")
     [environment] = launch.environments
-    dlls = environment["OTHER_DLLS"].split(";")
-    assert [Path(dll).name for dll in dlls] == ["virage.dll", "shvi_core.dll"]
+    assert [Path(dll).name for dll in environment["OTHER_DLLS"].split(";")] == ["virage.dll"]
     assert "VICTORY_LOAD_DLLS" not in environment and "KELVAROQ_LOAD_DLLS" not in environment
     assert environment["OTHER_DATA_DIR"] == environment["VICTORY_DATA_DIR"]
     assert "KELVAROQ_DATA_DIR" not in environment

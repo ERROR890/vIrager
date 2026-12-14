@@ -57,9 +57,9 @@ PORT_SETTINGS = ("GAME_DIR", "DATA_DIR", "CACHE_DIR", "KEYS", "KEYS_FILE")
 # Victory and Kelvaroq read the DLL list and their settings under these names; other ports
 # take --load-dlls-env, --env-prefix or --mods-dir (docs/usage.md, "Other ports").
 def rust_flight() -> bool:
-    """Step 3 of the Rust port, research: virage.dll flies the route itself, without
-    ScriptHook VI or its plugins (camera motion only; no frame capture yet)."""
-    return os.environ.get("VIRAGE_FLIGHT") == "1"
+    """virage.dll flies the route and captures frames itself, without ScriptHook VI or its
+    plugins. --scripthook (or VIRAGE_FLIGHT=0) keeps the former ScriptHook plugins."""
+    return os.environ.get("VIRAGE_FLIGHT", "1") != "0"
 
 
 DEFAULT_LOAD_DLLS_ENV = ("VICTORY_LOAD_DLLS", "KELVAROQ_LOAD_DLLS")
@@ -468,7 +468,7 @@ def wait_for_scenario(game, run, args, passes, monitor, report):
     )
     next_nudge = None
     hook_deadline = time.monotonic() + HOOK_TIMEOUT_SECONDS
-    # The Rust flyover (VIRAGE_FLIGHT=1) runs without ScriptHook: its scenario.jsonl says it loaded.
+    # The Rust flyover runs without ScriptHook: its scenario.jsonl says it loaded.
     hook_log = event_file if rust_flight() else run / "shvi/shvi.log"
     while time.monotonic() < deadline:
         if hook_deadline and hook_log.is_file():
@@ -926,6 +926,8 @@ def record(args, passes):
         # The script camera shows the route from the first frame of each pass; the hidden
         # character only keeps the world streaming around it.
         environment["BENCHMARK_CAMERA_ONLY"] = "1"
+        # virage.dll flies the route only when told to: the --scripthook path loads it too.
+        environment["VIRAGE_FLIGHT"] = "1" if rust_flight() else "0"
         # The boot DLL (crates/virage) skips the startup screens: no key is needed.
         environment.update(VICTORY_CONTROLS="keyboard", VICTORY_KEYS="")
         for setting in ("VICTORY_KEYS_FROM", "VICTORY_INPUT_REPLAY"):
@@ -1150,11 +1152,18 @@ def main():
         help="Folder whose DLLs the port loads by itself: virage.dll goes there for "
         "the run and is removed after it",
     )
+    parser.add_argument(
+        "--scripthook",
+        action="store_true",
+        help="Fly with ScriptHook VI and the C++ plugins, as before 0.6, instead of virage.dll",
+    )
     parser.add_argument("--startup-timeout", type=int, default=300)
     parser.add_argument("--idle-timeout", type=int, default=30)
     parser.add_argument("--max-background-cpu", type=float, default=15)
     parser.add_argument("--max-background-gpu", type=float, default=20)
     args = parser.parse_args()
+    if args.scripthook:
+        os.environ["VIRAGE_FLIGHT"] = "0"
     if args.startup_timeout < 1 or args.idle_timeout < 1:
         parser.error("Timeouts must be positive")
     if not all(0 <= value <= 100 for value in (args.max_background_cpu, args.max_background_gpu)):
