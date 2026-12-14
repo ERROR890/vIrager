@@ -141,6 +141,17 @@ fn fallback() {
         if let Some(base) = title::find(&header)
             && memory::matches(base + boot::SUBMIT_GRAPH.0, boot::SUBMIT_GRAPH.1)
         {
+            // A port that calls victory_on_title_mapped does so once the title is mapped
+            // and before its code runs: wait until a thread runs the title's code. If the
+            // port has not called by then, it never will, and this thread patches. (Patching
+            // from here while the port's call was still to come crashed the game deep in a
+            // full bench: a stack overflow in pass 6.)
+            while !title::code_running(base, header.size_of_image()) {
+                if CLAIMED.load(Ordering::Acquire) {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
             if CLAIMED.swap(true, Ordering::AcqRel) {
                 return;
             }

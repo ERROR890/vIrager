@@ -44,7 +44,10 @@ def wait_to_be_stopped():
 if mode == "no_hook":
     wait_to_be_stopped()
 # What virage.dll writes once it is in the game.
-(run / "virage-loaded.txt").write_text("load-time thread\n", encoding="utf-8")
+# A port that loads virage.dll from its list calls it at once; FAKE_PORT_CALLS=0 plays one
+# that does not, so the runner has to load the DLL into it.
+if os.environ.get("FAKE_PORT_CALLS") != "0":
+    (run / "virage-loaded.txt").write_text("mapped-title call\n", encoding="utf-8")
 if mode == "scout":
     # The player closes the game.
     assert os.environ["VIRAGE_SCOUT"] == "1"
