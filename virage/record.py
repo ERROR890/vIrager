@@ -39,8 +39,8 @@ ROOT = find_root()
 # Releases come with the tools; in a checkout prepare_tools.py builds them.
 DEFAULT_TOOLS = ROOT / "tools" if (ROOT / "tools").is_dir() else Path("local/tools")
 # Settings the runner gives the port, as VICTORY_<NAME> and KELVAROQ_<NAME>.
-# What --title-settings copies next to the save: the game's settings, and the profile's
-# settings kept among the player's saves (the legal notices accepted, the language...).
+# What --title-settings copies into the run's data folder: the game's settings, and the
+# profile's settings kept with the player's data (language, display...). No game save.
 TITLE_SETTINGS = ("settings.ini", "storage/settings")
 PROFILE_SETTINGS = "saves/*/*/SettingsProfileSettings~*"
 
@@ -111,7 +111,7 @@ def tree_digest(root):
         if path.is_file()
     ]
     if not entries:
-        raise ValueError(f"Empty save snapshot: {root}")
+        raise ValueError(f"Empty folder: {root}")
     return hashlib.sha256(json.dumps(entries).encode("utf-8")).hexdigest()
 
 
@@ -350,8 +350,8 @@ PASS_EVENTS = (
 # Longest a pass may take to reach its start and warm up after the previous one ends.
 PASS_TRANSITION_SECONDS = 90
 # Typical times outside the flights, for the announced duration only: measured on one
-# PC at about 80 s to load the save and 21 s to reach and warm up each pass.
-TYPICAL_LOAD_SECONDS = 80
+# PC at about 30 s to reach the world and 21 s to reach and warm up each pass.
+TYPICAL_LOAD_SECONDS = 30
 TYPICAL_PASS_SETUP_SECONDS = 21
 
 
@@ -793,14 +793,9 @@ def record(args, passes):
         "hook_patch": hook_revision[1],
     }
     scenario_plugin = check_file(hook / "scenarios/benchmark_flyover.asi")
-    save = args.save.resolve(strict=True) if args.save else None
-    # Without a save the game is started straight into the world by virage_boot.dll.
+    # The game is always started with no save, straight into the world, by virage_boot.dll.
     boot_dll = check_file(hook / "virage_boot.dll")
-    if save and (not save.is_dir() or save.name.lower() != "saves"):
-        raise ValueError("--save must point to <Victory data>/<title id>/saves")
     title_settings = args.title_settings.resolve(strict=True) if args.title_settings else None
-    if title_settings and not save:
-        raise ValueError("--title-settings goes with --save")
     if title_settings and not title_settings_files(title_settings):
         raise ValueError(f"--title-settings: no game or profile settings in {title_settings}")
     load_dlls_env = args.load_dlls_env or list(DEFAULT_LOAD_DLLS_ENV)
@@ -814,7 +809,7 @@ def record(args, passes):
             "delete it, with the port closed, then start again"
         )
     output = args.runs.resolve()
-    for source in (path.parent for path in (game_exe, save) if path):
+    for source in (path for path in (game_exe.parent, title_settings) if path):
         if output.is_relative_to(source):
             raise ValueError(
                 "The runs directory must be outside the original game and title data folders"
@@ -843,7 +838,7 @@ def record(args, passes):
             "title_args": args.title_arg,
             "environment_keys": sorted(first.port_environment),
         },
-        "save_mode": "snapshot" if save else "direct",
+        "save_mode": "direct",
         "metrics": {"schema": 1, "directory": "metrics", "clock": "qpc_ns"},
         "track": {"name": first.track, "sha256": first.track_sha256},
         "scenario": {"expected_anchor": first.anchor, "events": []},
@@ -875,36 +870,25 @@ def record(args, passes):
         }
         environment.update(first.port_environment)
         environment.update(BENCHMARK_RUN_DIR=str(run), BENCHMARK_METRICS_DIR=str(metrics_dir))
-        if save:
-            original_hash = tree_digest(save)
-            copy = run / "data" / save.parent.name / "saves"
-            shutil.copytree(save, copy)
-            if tree_digest(copy) != original_hash:
-                raise RuntimeError("Save snapshot changed while being copied")
-            report["save_sha256"] = original_hash
-            if title_settings:
-                # The game's and the profile's settings with the save, as Kelvaroq's
-                # launcher does: without them the game opens on its first-launch
-                # screens and the launch input starts a new game.
-                copied = []
-                for name in title_settings_files(title_settings):
-                    source, target = title_settings / name, copy.parent / name
-                    if source.is_dir():
-                        shutil.copytree(source, target, dirs_exist_ok=True)
-                        copied.append((name.as_posix(), tree_digest(target)))
-                    else:
-                        target.parent.mkdir(parents=True, exist_ok=True)
-                        shutil.copy2(source, target)
-                        copied.append((name.as_posix(), digest(target)))
-                report["title_settings_sha256"] = hashlib.sha256(
-                    json.dumps(copied).encode("utf-8")
-                ).hexdigest()
-            environment["VICTORY_DATA_DIR"] = str(run / "data")
-        else:
-            # Direct start: an empty data folder of the run's own, so no save or profile
-            # of the player's is read; the boot DLL also keeps the prologue from starting.
-            (run / "data").mkdir()
-            environment["VICTORY_DATA_DIR"] = str(run / "data")
+        # An empty data folder of the run's own: no save or profile of the player's is
+        # read, whatever the port keeps elsewhere; the boot DLL keeps the prologue from starting.
+        data = run / "data"
+        data.mkdir()
+        if title_settings:
+            copied = []
+            for name in title_settings_files(title_settings):
+                source, target = title_settings / name, data / title_settings.name / name
+                if source.is_dir():
+                    shutil.copytree(source, target, dirs_exist_ok=True)
+                    copied.append((name.as_posix(), tree_digest(target)))
+                else:
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(source, target)
+                    copied.append((name.as_posix(), digest(target)))
+            report["title_settings_sha256"] = hashlib.sha256(
+                json.dumps(copied).encode("utf-8")
+            ).hexdigest()
+        environment["VICTORY_DATA_DIR"] = str(data)
         report["boot_dll_sha256"] = digest(boot_dll)
         shutil.copytree(hook, run / "shvi")
         (run / "shvi/plugins/hello_engine.asi").unlink()
@@ -927,25 +911,16 @@ def record(args, passes):
         )
         for index, settings in enumerate(passes, 1):
             environment.update(pass_environment(index, settings, run))
-        if not save:
-            # Direct start: the script camera shows the route from the first frame of each
-            # pass, the hidden character only keeps the world streaming around it.
-            environment["BENCHMARK_CAMERA_ONLY"] = "1"
-        else:
-            # With no key to wait on, the game hands over while the save still loads: it
-            # moves the character back a few seconds later. Let it settle first.
-            environment["BENCHMARK_STABLE_SECONDS"] = "12"
-        # The boot DLL (plugins/virage_boot.cpp) skips the startup screens: no key is
-        # needed to reach the game, with or without a save.
+        # The script camera shows the route from the first frame of each pass; the hidden
+        # character only keeps the world streaming around it.
+        environment["BENCHMARK_CAMERA_ONLY"] = "1"
+        # The boot DLL (plugins/virage_boot.cpp) skips the startup screens: no key is needed.
         environment.update(VICTORY_CONTROLS="keyboard", VICTORY_KEYS="")
         for setting in ("VICTORY_KEYS_FROM", "VICTORY_INPUT_REPLAY"):
             environment.pop(setting, None)
         (run / "flight-input.txt").touch()
-        if not save:
-            for prefix in ("VICTORY", "KELVAROQ"):
-                environment.pop(f"{prefix}_KEYS_FILE", None)
-        else:
-            environment["VICTORY_KEYS_FILE"] = str(run / "flight-input.txt")
+        for prefix in ("VICTORY", "KELVAROQ"):
+            environment.pop(f"{prefix}_KEYS_FILE", None)
         if any(settings.camera_nudge_s for settings in passes):
             report["scenario"]["camera_nudge_s"] = min(
                 settings.camera_nudge_s for settings in passes if settings.camera_nudge_s
@@ -1121,12 +1096,11 @@ def main():
         required=True,
         help="Main game executable in the original game directory",
     )
-    parser.add_argument("--save", type=Path, help="Optional Victory reference snapshot")
     parser.add_argument(
         "--title-settings",
         type=Path,
-        help="The title's data folder (<data>/<title id>) whose settings.ini and "
-        "storage/settings go next to --save, so the game skips its first-launch screens",
+        help="A title data folder (<data>/<title id>) whose game and profile settings "
+        "(settings.ini, storage/settings, profile settings) the run starts with; no save is taken",
     )
     parser.add_argument("--tools", type=Path, default=DEFAULT_TOOLS)
     parser.add_argument("--runs", type=Path, default=Path("runs"))
@@ -1184,7 +1158,7 @@ def main():
                 "The included tracks set different [environment] values; "
                 "they share one game launch, so set them in the top track"
             )
-        # The save is loaded once, so only the first pass's starting state is checked.
+        # The game is started once, so only the first pass's starting state is checked.
         first = passes[0]
         args.scenario, args.anchor, args.anchor_radius = (
             "flyover",

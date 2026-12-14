@@ -49,7 +49,9 @@ def launch(tmp_path, monkeypatch, write_track):
             "tools/shvi/natives/1794606036.json",
             "tools/shvi/scenarios/benchmark_flyover.asi",
             "tools/shvi/revision.txt",
-            "title/saves/slot/save.dat",
+            "title/7952987A/settings.ini",
+            "title/7952987A/saves/slot/save.dat",
+            "title/7952987A/saves/u/p/SettingsProfileSettings~1",
         )
     }
     for path in files.values():
@@ -66,7 +68,7 @@ def launch(tmp_path, monkeypatch, write_track):
         games.append(real_popen([sys.executable, FAKE_PORT, *command[1:]], **options))
         return games[-1]
 
-    def start(mode, *extra, save=True):
+    def start(mode, *extra):
         monkeypatch.setenv("FAKE_PORT_MODE", mode)
         arguments = {
             "--executable": port,
@@ -75,8 +77,6 @@ def launch(tmp_path, monkeypatch, write_track):
             "--runs": tmp_path / "runs",
             "--track": write_track(),
         }
-        if save:
-            arguments["--save"] = tmp_path / "title/saves"
         line = [str(part) for pair in arguments.items() for part in pair]
         monkeypatch.setattr(sys, "argv", ["record.py", *line, *extra])
         code = record.main()
@@ -105,25 +105,24 @@ def test_complete_run(launch):
     assert [entry["status"] for entry in report["passes"]] == ["complete", "complete"]
     assert report["summary"]["fps_mean"] == pytest.approx(100)
     assert report["summary"]["fps_mean_of_passes"] == pytest.approx(100)
-    assert len(report["track"]["sha256"]) == len(report["save_sha256"]) == 64
+    assert len(report["track"]["sha256"]) == 64
 
 
-def test_run_with_a_save_takes_no_key(launch):
-    code, report = launch("complete")
+def test_title_settings_without_the_save(launch, tmp_path):
+    code, report = launch("complete", "--title-settings", str(tmp_path / "title/7952987A"))
     assert (code, report["status"]) == (0, "complete"), report.get("reason")
-    assert report["save_mode"] == "snapshot"
+    assert len(report["title_settings_sha256"]) == 64
     [environment] = launch.environments
-    # The boot DLL skips the startup screens, so the save loads without any key.
-    dlls = environment["VICTORY_LOAD_DLLS"].split(";")
-    assert [Path(dll).name for dll in dlls] == ["virage_boot.dll", "shvi_core.dll"]
-    assert environment["VICTORY_KEYS"] == environment["KELVAROQ_KEYS"] == ""
-    assert "BENCHMARK_CAMERA_ONLY" not in environment
-    assert environment["BENCHMARK_STABLE_SECONDS"] == "12"
+    title = Path(environment["VICTORY_DATA_DIR"]) / "7952987A"
+    # The settings come along, never the game save next to them.
+    assert (title / "settings.ini").is_file()
+    assert (title / "saves/u/p/SettingsProfileSettings~1").is_file()
+    assert not (title / "saves/slot").exists()
 
 
 def test_run_without_a_save_starts_directly(launch, monkeypatch):
     monkeypatch.setenv("VICTORY_KEYS_FILE", "left over from another session")
-    code, report = launch("complete", save=False)
+    code, report = launch("complete")
     assert (code, report["status"]) == (0, "complete"), report.get("reason")
     assert report["save_mode"] == "direct"
     assert len(report["boot_dll_sha256"]) == 64
@@ -187,7 +186,7 @@ def test_interrupted_by_the_operator(launch, monkeypatch):
 
 
 def test_default_port_settings(launch):
-    code, report = launch("complete", save=False)
+    code, report = launch("complete")
     assert code == 0, report.get("reason")
     [environment] = launch.environments
     assert environment["VICTORY_LOAD_DLLS"] == environment["KELVAROQ_LOAD_DLLS"]
@@ -198,9 +197,7 @@ def test_default_port_settings(launch):
 
 
 def test_other_port_variables(launch):
-    code, report = launch(
-        "complete", "--load-dlls-env", "OTHER_DLLS", "--env-prefix", "OTHER_", save=False
-    )
+    code, report = launch("complete", "--load-dlls-env", "OTHER_DLLS", "--env-prefix", "OTHER_")
     assert code == 0, report.get("reason")
     [environment] = launch.environments
     dlls = environment["OTHER_DLLS"].split(";")
@@ -216,7 +213,7 @@ def test_mods_dir_holds_the_loader_for_the_run_only(launch, tmp_path, monkeypatc
     mods.mkdir()
     (mods / "trainer.dll").write_text("theirs", encoding="utf-8")
     monkeypatch.setenv("FAKE_MODS_DIR_CHECK", str(mods / "virage_loader.dll"))
-    code, report = launch(mode, "--mods-dir", str(mods), save=False)
+    code, report = launch(mode, "--mods-dir", str(mods))
     assert code == number, report.get("reason")
     [environment] = launch.environments
     assert environment["BENCHMARK_BOOT_FALLBACK"] == "1"
@@ -234,14 +231,14 @@ def test_mods_dir_left_over_loader_blocks_the_run(launch, tmp_path):
     mods.mkdir()
     (mods / "virage_loader.dll").write_text("old", encoding="utf-8")
     with pytest.raises(SystemExit) as stopped:
-        launch("complete", "--mods-dir", str(mods), save=False)
+        launch("complete", "--mods-dir", str(mods))
     assert stopped.value.code == 2
     assert (mods / "virage_loader.dll").read_text(encoding="utf-8") == "old"
 
 
 def test_port_that_never_loads_the_hook(launch, monkeypatch):
     speed_up_timeouts(monkeypatch, 100)
-    code, report = launch("no_hook", save=False)
+    code, report = launch("no_hook")
     assert (code, report["failure"]["code"]) == (20, "hook_not_loaded"), report["reason"]
 
 
