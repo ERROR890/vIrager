@@ -63,9 +63,9 @@ help: Defender was not the cause.
 
 ## The game stays on its title screen
 
-`record.py` sends no key: `virage_boot.dll`, loaded before ScriptHook, keeps the
+`record.py` sends no key: `virage.dll`, loaded before ScriptHook, keeps the
 startup screens from being created, with or without a save. Check that
-`victory.log` shows `virage_boot: startup screens and script fade-outs disabled`.
+`victory.log` shows `virage: startup screens, script fade-outs, saves and HUD disabled`.
 The DLL changes nothing on another build than 1.0.2.1: the game then stays on its
 first screen. The port must load the DLLs given in `VICTORY_LOAD_DLLS` (or
 `KELVAROQ_LOAD_DLLS`) and call their `victory_on_title_mapped` or

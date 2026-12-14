@@ -14,7 +14,7 @@ from pathlib import Path
 SCENARIOS = ("benchmark_lighting", "benchmark_flyover", "benchmark_aircraft", "route_scout")
 BINARIES = (
     "shvi_core.dll",
-    "virage_boot.dll",
+    "virage.dll",
     "virage_loader.dll",
     "plugins/hello_engine.asi",
     *(f"scenarios/{name}.asi" for name in SCENARIOS),
@@ -71,7 +71,7 @@ def main(tools):
             print(f"{name}: {', '.join(needed)}")
         except (OSError, ValueError, struct.error) as error:
             errors.append(f"{name}: {error}")
-    for name in ("shvi_core.dll", "virage_boot.dll"):
+    for name in ("shvi_core.dll", "virage.dll"):
         library = ctypes.WinDLL(str(bundle / name)) if not errors else None
         for entry in ("victory_on_title_mapped", "kelvaroq_on_title_mapped"):
             if library and not hasattr(library, entry):
