@@ -40,7 +40,7 @@ unsafe extern "C" fn script_call(
         d.set(d.get() - 1);
         d.get() == 0
     });
-    if outermost {
+    if outermost && ORIGINAL.load(Ordering::Relaxed) != 0 {
         on_tick();
         crate::script::tick();
     }
@@ -86,14 +86,14 @@ pub fn install(base: usize) -> bool {
             last: None,
         });
     }
-    let Some(trampoline) = hook::install(
+    if !hook::install(
         target,
         SCRIPT_CALL_PROLOGUE.len(),
         script_call as *const () as usize,
-    ) else {
+        &ORIGINAL,
+    ) {
         return false;
-    };
-    ORIGINAL.store(trampoline, Ordering::Release);
+    }
     eprintln!("virage: tick after script_call");
     true
 }

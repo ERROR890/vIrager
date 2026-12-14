@@ -17,8 +17,14 @@ fn absolute_jump(to: usize) -> [u8; 14] {
     bytes
 }
 
-/// Sends calls to `target` to `detour`; returns the address that runs the original.
-pub fn install(target: usize, stolen: usize, detour: usize) -> Option<usize> {
+/// Sends calls to `target` to `detour`. `original` gets the address that runs the original
+/// before the patch goes in: a call can reach the detour at once, from another thread.
+pub fn install(
+    target: usize,
+    stolen: usize,
+    detour: usize,
+    original: &std::sync::atomic::AtomicUsize,
+) -> bool {
     assert!(stolen >= 14);
     // SAFETY: a fresh executable allocation, written before anything calls it.
     let trampoline = unsafe {
@@ -30,7 +36,7 @@ pub fn install(target: usize, stolen: usize, detour: usize) -> Option<usize> {
         )
     };
     if trampoline.is_null() {
-        return None;
+        return false;
     }
     let trampoline = trampoline as usize;
     // SAFETY: the stolen bytes were checked readable and as expected by the caller.
@@ -44,5 +50,6 @@ pub fn install(target: usize, stolen: usize, detour: usize) -> Option<usize> {
     }
     let mut patch = vec![0x90u8; stolen];
     patch[..14].copy_from_slice(&absolute_jump(detour));
-    write(target, &patch).then_some(trampoline)
+    original.store(trampoline, std::sync::atomic::Ordering::Release);
+    write(target, &patch)
 }

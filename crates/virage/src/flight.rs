@@ -439,7 +439,10 @@ fn run_pass(events: &Events, ped: Entity, anchor: Vec3, first: bool, pass: u64) 
     let mut weather = setting("BENCHMARK_FLIGHT_WEATHER", 0) as u32;
     let weather_after_half = setting("BENCHMARK_FLIGHT_WEATHER_AFTER_HALF", 0) as u32;
     let smooth = flag("BENCHMARK_FLIGHT_SMOOTH");
-    let camera = !flag("BENCHMARK_FLIGHT_ACTOR") && flag("BENCHMARK_FLIGHT_CAMERA");
+    let actor = flag("BENCHMARK_FLIGHT_ACTOR");
+    let camera = !actor && flag("BENCHMARK_FLIGHT_CAMERA");
+    // Actor motion (deprecated, and failing on this build with ScriptHook too:
+    // post_physics_move_not_scheduled), input routes and stationary passes are not ported.
     if !camera || flag("BENCHMARK_FLIGHT_STATIONARY") || flag("BENCHMARK_FLIGHT_INPUT") {
         events.emit("error", "flight_mode_not_ported", Vec3::ZERO);
         return false;
