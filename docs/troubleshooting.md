@@ -75,12 +75,3 @@ first screen. The port must load the DLLs given in `VICTORY_LOAD_DLLS` (or
 
 See [Diagnose a flyover freeze](development.md#diagnose-a-flyover-freeze).
 
-## "post_physics_move_not_scheduled"
-
-The actor flight moves the character from ScriptHook's post-physics
-callback. `record.py` turns it on with `BENCHMARK_POST_PHYSICS_TICK=1`, and
-`shvi/shvi.log` then contains `experimental movement callback after physics
-fence`. If that line is missing, the ScriptHook build does not include the
-callback: rebuild with `uv run --locked python prepare_tools.py`. If it is
-present, look for a screen that pauses the game, such as the save-failed
-screen above.

@@ -133,7 +133,11 @@ def read_track(path, override=None, stack=()):
     route = table(source.get("route"), "motion start waypoints end step_ms", "route")
     # A track made of tracks may fly every route it includes in one mode.
     override = dict(override or {})
-    motion = override.pop("motion", route.get("motion", "actor"))
+    motion = override.pop("motion", route.get("motion", "camera"))
+    # motion = "actor" moved the character itself; it no longer works on this build, so
+    # such routes are flown by the camera. Kept as a word so older tracks still load.
+    if motion == "actor":
+        motion = "camera"
     fingerprint = hashlib.sha256(raw)
     flight_path = path_seconds = None
     if "path" in source:
