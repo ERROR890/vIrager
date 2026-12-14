@@ -44,7 +44,6 @@ def launch(tmp_path, monkeypatch, write_track):
             "game/game.exe",
             "tools/shvi/shvi_core.dll",
             "tools/shvi/virage.dll",
-            "tools/shvi/virage_loader.dll",
             "tools/shvi/plugins/hello_engine.asi",
             "tools/shvi/natives/1794606036.json",
             "tools/shvi/scenarios/benchmark_flyover.asi",
@@ -212,7 +211,7 @@ def test_mods_dir_holds_the_loader_for_the_run_only(launch, tmp_path, monkeypatc
     mods = tmp_path / "mods"
     mods.mkdir()
     (mods / "trainer.dll").write_text("theirs", encoding="utf-8")
-    monkeypatch.setenv("FAKE_MODS_DIR_CHECK", str(mods / "virage_loader.dll"))
+    monkeypatch.setenv("FAKE_MODS_DIR_CHECK", str(mods / "virage.dll"))
     code, report = launch(mode, "--mods-dir", str(mods))
     assert code == number, report.get("reason")
     [environment] = launch.environments
@@ -220,7 +219,7 @@ def test_mods_dir_holds_the_loader_for_the_run_only(launch, tmp_path, monkeypatc
     assert report["launch"]["mods_dir"] == {
         "path": str(mods.resolve()),
         "present": ["trainer.dll"],
-        "added": ["virage_loader.dll"],
+        "added": ["virage.dll"],
     }
     assert sorted(path.name for path in mods.iterdir()) == ["trainer.dll"]
     assert (mods / "trainer.dll").read_text(encoding="utf-8") == "theirs"
@@ -229,11 +228,11 @@ def test_mods_dir_holds_the_loader_for_the_run_only(launch, tmp_path, monkeypatc
 def test_mods_dir_left_over_loader_blocks_the_run(launch, tmp_path):
     mods = tmp_path / "mods"
     mods.mkdir()
-    (mods / "virage_loader.dll").write_text("old", encoding="utf-8")
+    (mods / "virage.dll").write_text("old", encoding="utf-8")
     with pytest.raises(SystemExit) as stopped:
         launch("complete", "--mods-dir", str(mods))
     assert stopped.value.code == 2
-    assert (mods / "virage_loader.dll").read_text(encoding="utf-8") == "old"
+    assert (mods / "virage.dll").read_text(encoding="utf-8") == "old"
 
 
 def test_port_that_never_loads_the_hook(launch, monkeypatch):
