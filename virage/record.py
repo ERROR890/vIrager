@@ -745,9 +745,9 @@ def pass_environment(index, settings, run):
 
 
 def add_loader(hook, mods_dir, report):
-    """Puts virage_loader.dll in the port's mods folder for this run; nothing else changes."""
+    """Puts virage.dll in the port's mods folder for this run; nothing else changes."""
     present = sorted(path.name for path in mods_dir.iterdir())
-    target = mods_dir / "virage_loader.dll"
+    target = mods_dir / "virage.dll"
     report["launch"]["mods_dir"] = {"path": str(mods_dir), "present": present, "added": []}
     if present:
         print(
@@ -756,7 +756,7 @@ def add_loader(hook, mods_dir, report):
             file=sys.stderr,
             flush=True,
         )
-    shutil.copy2(check_file(hook / "virage_loader.dll"), target)
+    shutil.copy2(check_file(hook / "virage.dll"), target)
     report["launch"]["mods_dir"]["added"].append(target.name)
 
 
@@ -803,7 +803,7 @@ def record(args, passes):
     mods_dir = args.mods_dir.resolve(strict=True) if args.mods_dir else None
     if mods_dir and not mods_dir.is_dir():
         raise ValueError(f"--mods-dir: not a folder: {mods_dir}")
-    if mods_dir and (left := sorted(p.name for p in mods_dir.glob("virage_*"))):
+    if mods_dir and (left := sorted(p.name for p in mods_dir.glob("virage*.dll"))):
         raise ValueError(
             f"--mods-dir: {', '.join(left)} left by an earlier run in {mods_dir}; "
             "delete it, with the port closed, then start again"
@@ -1133,7 +1133,7 @@ def main():
     parser.add_argument(
         "--mods-dir",
         type=Path,
-        help="Folder whose DLLs the port loads by itself: virage_loader.dll goes there for "
+        help="Folder whose DLLs the port loads by itself: virage.dll goes there for "
         "the run and is removed after it",
     )
     parser.add_argument("--startup-timeout", type=int, default=300)

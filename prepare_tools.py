@@ -159,8 +159,6 @@ def prepare(root, cmake, sources_output=None):
         name: (ROOT / "plugins" / name).with_suffix(".cpp").read_text(encoding="utf-8")
         for name in scenarios
     }
-    # Put in a port's mods folder for a run: loads the two DLLs above from the run.
-    loader = (ROOT / "plugins" / "virage_loader.cpp").read_text(encoding="utf-8")
     headers = {
         name: (ROOT / "plugins" / name).read_text(encoding="utf-8")
         for name in ("benchmark_scene.hpp", "benchmark_route.hpp")
@@ -172,7 +170,6 @@ def prepare(root, cmake, sources_output=None):
         + probe
         + "".join(headers.values())
         + "".join(sources.values())
-        + loader
         + repr(natives)
     )
     patch_id = hashlib.sha256(inputs.encode()).hexdigest()
@@ -187,7 +184,6 @@ def prepare(root, cmake, sources_output=None):
             (bundle / item).is_file()
             for item in (
                 "shvi_core.dll",
-                "virage_loader.dll",
                 "plugins/hello_engine.asi",
                 "natives/1794606036.json",
                 *(f"scenarios/{name}.asi" for name in scenarios),
@@ -241,8 +237,6 @@ def prepare(root, cmake, sources_output=None):
             for name, source in sources.items():
                 (project / f"{name}.cpp").write_text(source, encoding="utf-8")
                 cmake_file.write(f"\nshvi_add_mod({name} SOURCES {name}.cpp NO_INSTALL)\n")
-            (project / "virage_loader.cpp").write_text(loader, encoding="utf-8")
-            cmake_file.write("\nadd_library(virage_loader SHARED virage_loader.cpp)\n")
         subprocess.run(
             [cmake, "-S", project, "-B", build, "-G", "Visual Studio 17 2022", "-A", "x64"],
             check=True,
@@ -258,7 +252,6 @@ def prepare(root, cmake, sources_output=None):
                 "4",
                 "--target",
                 "shvi_core",
-                "virage_loader",
                 "hello_engine",
                 *scenarios,
             ],
@@ -267,7 +260,6 @@ def prepare(root, cmake, sources_output=None):
         marker.unlink(missing_ok=True)
         for target, destination in (
             ("shvi_core.dll", "shvi_core.dll"),
-            ("virage_loader.dll", "virage_loader.dll"),
             ("hello_engine.asi", "plugins/hello_engine.asi"),
             *((f"{name}.asi", f"scenarios/{name}.asi") for name in scenarios),
         ):

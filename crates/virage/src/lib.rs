@@ -4,13 +4,17 @@
 //! `victory_on_title_mapped` or `kelvaroq_on_title_mapped` once the title is mapped, before
 //! any of its code runs: that is when the boot patches go in (`boot`).
 //!
-//! A port that calls neither (one that loads DLLs from a mods folder, record.py
-//! --mods-dir, BENCHMARK_BOOT_FALLBACK=1) gets the same patches from a thread started when
-//! this DLL loads: it finds the title's image in memory (`title`) and patches it as soon as
-//! its code reads as expected.
+//! A port that calls neither (one that loads DLLs from a mods folder: record.py
+//! --mods-dir puts this DLL there for the run, with BENCHMARK_BOOT_FALLBACK=1) gets the
+//! same patches from a thread started when this DLL loads: it finds the title's image in
+//! memory (`title`) and patches it as soon as its code reads as expected. That thread
+//! also starts ScriptHook VI from the run's folder, as nothing else loads it then.
 
 mod boot;
+mod hook;
 mod memory;
+mod natives;
+mod tick;
 mod title;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -45,7 +49,16 @@ fn on_title_mapped(title: *const TitleInfo) -> i32 {
         return 0;
     }
     eprintln!("virage: patching from the port's mapped-title call");
-    if boot::install(title.image_base as usize) { 0 } else { 2 }
+    let base = title.image_base as usize;
+    if !boot::install(base) {
+        return 2;
+    }
+    // Research for now: our own tick and native calls (they take script_call before
+    // ScriptHook VI can, so only with VIRAGE_NATIVE_PROBE=1).
+    if std::env::var_os("VIRAGE_NATIVE_PROBE").is_some_and(|v| v == "1") {
+        tick::install(base);
+    }
+    0
 }
 
 #[unsafe(no_mangle)]
@@ -58,7 +71,34 @@ pub extern "C" fn kelvaroq_on_title_mapped(title: *const TitleInfo) -> i32 {
     on_title_mapped(title)
 }
 
+/// Loads ScriptHook VI from BENCHMARK_SHVI_ROOT\\shvi and starts it: in a mods folder,
+/// nothing else does.
+fn start_scripthook() {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+    let Some(root) = std::env::var_os("BENCHMARK_SHVI_ROOT") else {
+        eprintln!("virage: BENCHMARK_SHVI_ROOT is not set; ScriptHook VI not loaded");
+        return;
+    };
+    let path = std::path::Path::new(&root).join("shvi").join("shvi_core.dll");
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    // SAFETY: a NUL-terminated path; outside DllMain, so not under the loader lock.
+    let core = unsafe { LoadLibraryW(wide.as_ptr()) };
+    if core.is_null() {
+        eprintln!("virage: {} not loaded", path.display());
+        return;
+    }
+    // SAFETY: shvi_core_start takes nothing and returns an int.
+    let Some(start) = (unsafe { GetProcAddress(core, c"shvi_core_start".as_ptr().cast()) }) else {
+        eprintln!("virage: shvi_core_start missing");
+        return;
+    };
+    let start: unsafe extern "C" fn() -> i32 = unsafe { core::mem::transmute(start) };
+    eprintln!("virage: ScriptHook VI started ({})", unsafe { start() });
+}
+
 fn fallback() {
+    std::thread::spawn(start_scripthook);
     let Some(header) = title::read_file_header() else { return };
     for _ in 0..600_000 {
         if CLAIMED.load(Ordering::Acquire) {
