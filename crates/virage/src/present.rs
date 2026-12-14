@@ -1,12 +1,11 @@
 //! Frame capture: every DXGI Present / Present1 the game makes, to BENCHMARK_FRAME_FILE.
 //!
-//! The same file as ScriptHook VI's present probe (present-probe.inc): a header, then
-//! `qpc_ticks,qpc_hz,swap_chain` per present, which record.py reads by column name. Two
-//! columns are added after those (record.py ignores columns it does not know):
-//! `sync_interval` and `flags`, the arguments of the call.
+//! A header, then `qpc_ticks,qpc_hz,swap_chain,sync_interval,flags` per present (the
+//! format of VIrage before 0.6, with the call's arguments added): record.py reads it by
+//! column name and ignores columns it does not know.
 //!
 //! How: a throwaway DXGI factory, WARP D3D12 device, queue, hidden 1x1 window and swap
-//! chain, as ScriptHook VI's overlay makes them, give the swap chain class's vtable, shared
+//! chain give the swap chain class's vtable, shared
 //! by every swap chain of that class in the process. Its Present and Present1 slots are
 //! pointed at ours, which record the call and go on to the original.
 

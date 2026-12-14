@@ -1,4 +1,4 @@
-"""Whole runs of record.py against a fake port: no game, no ScriptHook."""
+"""Whole runs of record.py against a fake port: no game, no DLL."""
 
 import json
 import subprocess
@@ -37,19 +37,14 @@ class FakeMonitor:
 @pytest.fixture
 def launch(tmp_path, monkeypatch, write_track):
     """Run record.py's command line; returns its exit code and run.json."""
-    # --scripthook writes VIRAGE_FLIGHT=0 into os.environ: set it here so it is undone.
-    monkeypatch.setenv("VIRAGE_FLIGHT", "1")
+    # The fake port is a Python script and virage.dll a text file: nothing to load into it.
+    monkeypatch.setattr("virage.record.inject", lambda pid, dll: None)
     files = {
         name: tmp_path / name
         for name in (
             "port/victory.exe",
             "game/game.exe",
-            "tools/shvi/shvi_core.dll",
-            "tools/shvi/virage.dll",
-            "tools/shvi/plugins/hello_engine.asi",
-            "tools/shvi/natives/1794606036.json",
-            "tools/shvi/scenarios/benchmark_flyover.asi",
-            "tools/shvi/revision.txt",
+            "tools/virage.dll",
             "title/7952987A/settings.ini",
             "title/7952987A/saves/slot/save.dat",
             "title/7952987A/saves/u/p/SettingsProfileSettings~1",
@@ -62,17 +57,18 @@ def launch(tmp_path, monkeypatch, write_track):
     real_popen = subprocess.Popen
     games = []
     environments = []
+    commands = []
 
     def popen(command, **options):
-        assert command[0] == port
+        commands.append(command)
         environments.append(options.get("env") or {})
         games.append(real_popen([sys.executable, FAKE_PORT, *command[1:]], **options))
         return games[-1]
 
-    def start(mode, *extra):
+    def start(mode, *extra, executable=None):
         monkeypatch.setenv("FAKE_PORT_MODE", mode)
         arguments = {
-            "--executable": port,
+            "--executable": executable or port,
             "--game": files["game/game.exe"],
             "--tools": tmp_path / "tools",
             "--runs": tmp_path / "runs",
@@ -86,6 +82,7 @@ def launch(tmp_path, monkeypatch, write_track):
         return code, json.loads(report.read_text(encoding="utf-8"))
 
     start.environments = environments
+    start.commands = commands
     monkeypatch.setattr(record, "LoadMonitor", FakeMonitor)
     monkeypatch.setattr(record.subprocess, "Popen", popen)
     return start
@@ -121,36 +118,36 @@ def test_title_settings_without_the_save(launch, tmp_path):
     assert not (title / "saves/slot").exists()
 
 
-def test_scripthook_run_starts_directly(launch, monkeypatch):
+def test_run_starts_directly_with_virage_dll(launch, monkeypatch):
     monkeypatch.setenv("VICTORY_KEYS_FILE", "left over from another session")
-    code, report = launch("complete", "--scripthook")
+    code, report = launch("complete")
     assert (code, report["status"]) == (0, "complete"), report.get("reason")
     assert report["save_mode"] == "direct"
     assert len(report["boot_dll_sha256"]) == 64
+    assert report["build"]["virage_dll_sha256"] == report["boot_dll_sha256"]
+    assert report["frame_source"].startswith("virage.dll")
     [environment] = launch.environments
     run = Path(environment["BENCHMARK_RUN_DIR"])
-    # The boot DLL is loaded before ScriptHook, into an empty data folder of the run's own.
-    dlls = environment["VICTORY_LOAD_DLLS"].split(";")
-    assert [Path(dll).name for dll in dlls] == ["virage.dll", "shvi_core.dll"]
+    # virage.dll alone, into an empty data folder of the run's own.
+    assert environment["VICTORY_LOAD_DLLS"] == str(run / "virage.dll")
     assert environment["VICTORY_DATA_DIR"] == environment["KELVAROQ_DATA_DIR"] == str(run / "data")
     assert environment["BENCHMARK_CAMERA_ONLY"] == "1"
-    assert environment["VIRAGE_FLIGHT"] == "0"
+    assert environment["VIRAGE_FLIGHT"] == "1"
+    assert "VIRAGE_SCOUT" not in environment
     # No input of any kind reaches the game.
     assert environment["VICTORY_KEYS"] == environment["KELVAROQ_KEYS"] == ""
     assert "VICTORY_KEYS_FILE" not in environment and "KELVAROQ_KEYS_FILE" not in environment
 
 
-def test_rust_flight_loads_virage_dll_alone(launch):
-    # The default: the fake port writes scenario.jsonl itself, as virage.dll does.
-    code, report = launch("complete")
+def test_scout_opens_the_game_until_it_closes(launch):
+    code, report = launch("scout", "--scout")
     assert (code, report["status"]) == (0, "complete"), report.get("reason")
-    assert report["launch"]["rust_flight"] is True
+    assert report["mode"] == "scout"
     [environment] = launch.environments
-    assert environment["VIRAGE_FLIGHT"] == "1"
-    assert report["frame_source"].startswith("virage.dll")
-    [environment] = launch.environments
-    dlls = environment["VICTORY_LOAD_DLLS"].split(";")
-    assert [Path(dll).name for dll in dlls] == ["virage.dll"]
+    run = Path(environment["BENCHMARK_RUN_DIR"])
+    assert environment["VIRAGE_SCOUT"] == "1" and environment["VIRAGE_FLIGHT"] == "0"
+    assert environment["BENCHMARK_SCOUT_DIR"] == str(run / "scout")
+    assert (run / "scout").is_dir()
 
 
 def test_background_load_contaminates_the_run(launch, monkeypatch):
@@ -208,7 +205,7 @@ def test_default_port_settings(launch):
     assert environment["VICTORY_DATA_DIR"] == environment["KELVAROQ_DATA_DIR"]
     assert report["launch"]["load_dlls_env"] == ["VICTORY_LOAD_DLLS", "KELVAROQ_LOAD_DLLS"]
     assert report["launch"]["env_prefix"] == ["VICTORY_", "KELVAROQ_"]
-    assert "BENCHMARK_BOOT_FALLBACK" not in environment
+    assert environment["BENCHMARK_BOOT_FALLBACK"] == "1"
 
 
 def test_other_port_variables(launch):
@@ -268,15 +265,23 @@ def test_unknown_track_is_a_usage_error():
 def test_inject_loads_virage_dll_from_the_runner(launch, monkeypatch):
     calls = []
     monkeypatch.setattr("virage.record.inject", lambda pid, dll: calls.append((pid, dll)))
-    code, report = launch("complete", "--inject")
+    code, report = launch("complete")
     assert code == 0, report.get("reason")
     [environment] = launch.environments
-    # The port gets no DLL list: the runner loads virage.dll itself.
-    assert "VICTORY_LOAD_DLLS" not in environment and "KELVAROQ_LOAD_DLLS" not in environment
+    # By default the runner loads virage.dll itself, the same file as in the port's list.
+    assert environment["VICTORY_LOAD_DLLS"].endswith("virage.dll")
     assert environment["BENCHMARK_BOOT_FALLBACK"] == "1"
     assert report["launch"]["inject"] is True
     [(pid, dll)] = calls
-    assert pid > 0 and dll.endswith("virage.dll")
+    assert pid > 0 and dll == environment["VICTORY_LOAD_DLLS"]
+
+
+def test_no_inject_leaves_loading_to_the_port(launch, monkeypatch):
+    calls = []
+    monkeypatch.setattr("virage.record.inject", lambda pid, dll: calls.append(pid))
+    code, report = launch("complete", "--no-inject")
+    assert code == 0, report.get("reason")
+    assert calls == [] and report["launch"]["inject"] is False
 
 
 def test_failed_injection_is_hook_not_loaded(launch, monkeypatch):
@@ -284,5 +289,39 @@ def test_failed_injection_is_hook_not_loaded(launch, monkeypatch):
         raise OSError("refused")
 
     monkeypatch.setattr("virage.record.inject", refuse)
-    code, report = launch("complete", "--inject")
+    code, report = launch("complete")
     assert report["failure"]["code"] == "hook_not_loaded"
+
+
+# MiniXS support comes from Androtim's pull request #22.
+def test_minixs_takes_larp_settings_and_the_run_command(launch, tmp_path, monkeypatch):
+    minixs = (tmp_path / "port/MiniXS.exe").resolve()
+    minixs.write_text("exe", encoding="utf-8")
+    monkeypatch.setenv("LARP_INPUT_SCRIPT", "leftover.txt")
+    code, report = launch("complete", executable=minixs)
+    assert code == 0, report.get("reason")
+    [command] = launch.commands
+    [environment] = launch.environments
+    assert command[:4] == [minixs, "run", (tmp_path / "game/game.exe").resolve(), "--execute"]
+    assert report["launch"]["subcommand"] == "run"
+    assert report["launch"]["env_prefix"] == ["LARP_", "VICTORY_"]
+    assert environment["LARP_DATA_DIR"] == environment["VICTORY_DATA_DIR"]
+    assert (environment["LARP_CONTROLS"], environment["LARP_KEYS"]) == ("keyboard", "")
+    assert "LARP_INPUT_SCRIPT" not in environment
+
+
+def test_minixs_play_command_and_its_log(launch, tmp_path, monkeypatch):
+    minixs = (tmp_path / "port/MiniXS.exe").resolve()
+    minixs.write_text("exe", encoding="utf-8")
+    external_log = tmp_path / "logs/minixs-play.log"
+    monkeypatch.setenv("FAKE_PORT_LOG_FILE", str(external_log))
+    code, report = launch(
+        "complete", "--arg=--res", "--arg=1080p", "--title-arg=-x", executable=minixs
+    )
+    assert code == 0, report.get("reason")
+    [command] = launch.commands
+    game = (tmp_path / "game/game.exe").resolve()
+    assert command == [minixs, "play", game, "--res", "1080p", "--", "-x"]
+    assert report["launch"]["port_log"] == external_log.name
+    run = Path(launch.environments[0]["BENCHMARK_RUN_DIR"])
+    assert (run / external_log.name).is_file()

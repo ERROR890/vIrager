@@ -14,44 +14,37 @@
 | Requirement | Why |
 | --- | --- |
 | Windows 10/11 x64 | The port, the game and the load sampler are Windows-only |
-| A [port that can load DLLs](#the-port-must-load-dlls) | Runs the game and loads ScriptHook |
+| A [port](#which-ports-work) | Runs the game; VIrage loads its DLL into it |
 | The game's Xbox 1.0.2.1 files | `--game` points to `game_scarlett_master.exe` in that folder |
 
-### The port must load DLLs
+### Which ports work
 
-VIrage drives the camera from inside the game, through its own `virage.dll`
-(or ScriptHook VI with `--scripthook`). The port has to bring that DLL into the
-game's process, so **not every port works**:
+Any port that runs the game's Xbox 1.0.2.1 files. VIrage drives the camera
+from inside the game with its own `virage.dll`, and brings it into the game's
+process itself:
 
-- The port must support `VICTORY_LOAD_DLLS`: an environment variable that lists
-  DLLs to load once the game is mapped in memory, before its code runs. The port
-  also calls the `victory_on_title_mapped` function each of them exports.
-- You have nothing to set or install. VIrage ships its own ScriptHook VI, sets
-  the variable for the run and leaves the game and port folders untouched.
-- Victory does not have this originally. Use a build that includes it, or apply
-  ScriptHook VI's [`load_host_dlls.patch`](https://github.com/modpapi/scripthook-vi/blob/main/hosts/victory/load_host_dlls.patch)
-  (about 60 lines) and rebuild. Kelvaroq's engine supports it as `KELVAROQ_LOAD_DLLS`,
-  which VIrage sets too.
-- With a port that cannot load DLLs, the game starts but the benchmark never
-  does: the run ends with `startup_timeout` after five minutes.
+- The runner starts the port, then loads `virage.dll` into it. The port needs
+  nothing for this, and its folder and the game's stay untouched.
+- A port that loads DLLs for the game (`VICTORY_LOAD_DLLS`, `KELVAROQ_LOAD_DLLS`,
+  or another name given with `--load-dlls-env`) gets the same file in its list
+  and loads it a little earlier, before the game's code runs. A port that loads
+  a mods folder can use `--mods-dir`. See [Other ports](docs/usage.md#other-ports).
 - Do not load another script hook or trainer in the same run.
 
-The port must also include our fix for game saves: without it, an editor or any
-tool watching the repository can make the game's autosave fail during a run,
-and the game then blocks on its save-failed screen. See
-[Troubleshooting](docs/troubleshooting.md#victory-could-not-write-a-game-save).
+The port needs no change of any kind: no save fix, no DLL list, no script hook.
+`virage.dll` keeps the game from writing saves during a run.
 
 There are three ways to run VIrage. All take the same options and write the same results:
 
 - [With `virage.exe`](#run-with-virageexe): nothing else to install. Start here to run benchmarks.
 - [With the Python package](#run-with-the-python-package): one command if you have uv.
-- [From the sources](#run-from-the-sources): to change VIrage, its tracks or its plugins.
+- [From the sources](#run-from-the-sources): to change VIrage, its tracks or `virage.dll`.
 
 ## Run with virage.exe
 
 1. Download `virage-v<version>-win-x64.zip` from the
    [latest release](https://github.com/VIrage-bench/VIrage/releases/latest) and unpack it.
-   ScriptHook VI and the plugins are included: do not install them separately.
+   `virage.dll` is included in `tools\`: nothing else to install in the port or the game.
 2. Open PowerShell in the unpacked folder and run:
 
 ~~~powershell
@@ -84,10 +77,10 @@ the `virage` command instead, use `uv tool install virage-bench`, or
 
 | Requirement | Why | Install |
 | --- | --- | --- |
-| [Git](https://git-scm.com/) | `prepare_tools.py` fetches the pinned ScriptHook VI revision | `winget install --id Git.Git -e` |
+| [Git](https://git-scm.com/) | Gets the sources | `winget install --id Git.Git -e` |
 | [uv](https://docs.astral.sh/uv/) | Installs Python 3.12 and the locked dependencies | `winget install --id astral-sh.uv -e` |
-| Visual Studio 2022 Build Tools: **Desktop development with C++** (MSVC x64, Windows SDK, CMake) | Builds ScriptHook VI and the benchmark plugins | see below |
 | [Rust](https://rustup.rs/) (`x86_64-pc-windows-msvc`) | Builds `virage.dll`, the in-game DLL (`crates/virage`) | `winget install --id Rustlang.Rustup -e` |
+| Visual Studio 2022 Build Tools: **Desktop development with C++** (MSVC x64, Windows SDK) | The linker and Windows libraries Rust's MSVC target uses | see below |
 
 Install the tools in one go from a PowerShell window. Accept the UAC prompt
 for the Build Tools, then open a new terminal so `git` and `uv` are on PATH.
@@ -115,7 +108,7 @@ Visual Studio Installer, modify Build Tools and tick **Desktop development with 
 ### Build and run
 
 Run these commands in order. `prepare_tools.py`
-builds ScriptHook VI and the plugins.
+builds `virage.dll` with `cargo` into `local\tools`.
 
 ~~~powershell
 git clone https://github.com/VIrage-bench/VIrage.git

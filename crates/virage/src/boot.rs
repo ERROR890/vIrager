@@ -15,7 +15,11 @@
 //! 3. Fade. The story fades the screen out as it starts, and the refused prologue is what
 //!    would fade it back in: script fade-outs return at once.
 //! 4. Saves. The call that lists the saves found at boot returns none, so the game starts a
-//!    new game whatever saves the port gives it.
+//!    new game whatever saves the port gives it. Every save write the game requests
+//!    (autosaves included) completes as a success without touching storage: no save is
+//!    written during a run, so no port needs a save fix and the game's "autosave
+//!    failed" screen cannot stop a run. (Returning early from the autosave request
+//!    instead keeps the story from letting scripts create cameras.)
 //! 5. HUD. The HUD render stage is skipped: no area names, status bars or radar.
 
 use std::sync::atomic::{AtomicPtr, AtomicUsize, Ordering};
@@ -31,6 +35,21 @@ const START_SCRIPT_SLOT: usize = 0x6C32278;
 const START_SCRIPT_STUB: (usize, &[u8]) = (0x4810, &[0x31, 0xC0, 0xC3]);
 const SCRIPT_FADE_OUT: (usize, &[u8]) = (0x3CE15F0, &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x70]);
 const SAVE_CATALOG: (usize, &[u8]) = (0x28D12FB, &[0xE8, 0x2C, 0xE3, 0xD0, 0x02]);
+// The shared save-write request, once accepted under its lock: instead of the storage work,
+// mark it finished (state 5), clear the deferred start, unlock and return success, as a
+// write that went through. The callers then finish as after a save.
+const SAVE_WRITE: (usize, &[u8]) = (
+    0x28D2664,
+    &[
+        0x48, 0x8D, 0x8E, 0xB0, 0x02, 0x00, 0x00, 0x41, 0xB8, 0x70, 0x01, 0x00, 0x00, 0x4C, 0x89,
+        0xF2, 0xE8, 0xE7, 0xDE, 0x66, 0x03, 0x4C, 0x89, 0xF9, 0x48, 0x89, 0x9E, 0x48, 0x06, 0x00,
+        0x00,
+    ],
+);
+const SAVE_WRITE_DONE: [u8; 31] = [
+    0xC7, 0x06, 0x05, 0x00, 0x00, 0x00, 0xC6, 0x86, 0xA4, 0x00, 0x00, 0x00, 0x00, 0x4C, 0x89, 0xF9,
+    0xE8, 0x37, 0xB4, 0x4C, 0x02, 0xB0, 0x01, 0xEB, 0x3F, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90,
+];
 const HUD_RENDER: (usize, &[u8]) = (0xFDAD31, &[0xE8, 0x5A, 0xAC, 0x2D, 0x02]);
 
 const NOP5: [u8; 5] = [0x0F, 0x1F, 0x44, 0x00, 0x00];
@@ -94,6 +113,7 @@ pub fn install(base: usize) -> bool {
         ("start-script stub", START_SCRIPT_STUB),
         ("script fade out", SCRIPT_FADE_OUT),
         ("save catalogue", SAVE_CATALOG),
+        ("save write", SAVE_WRITE),
         ("HUD render", HUD_RENDER),
     ];
     // Check every site first, so another build is left entirely as it is.
@@ -108,11 +128,12 @@ pub fn install(base: usize) -> bool {
         && write(base + SUBMIT_GRAPH.0, &NOP5)
         && write(base + SCRIPT_FADE_OUT.0, &RET)
         && write(base + SAVE_CATALOG.0, &EMPTY_CATALOG)
+        && write(base + SAVE_WRITE.0, &SAVE_WRITE_DONE)
         && write(base + HUD_RENDER.0, &NOP5);
     if !written {
         return false;
     }
     std::thread::spawn(wrap_start_script);
-    eprintln!("virage: startup screens, script fade-outs, saves and HUD disabled");
+    eprintln!("virage: startup screens, script fade-outs, saves, save writes and HUD disabled");
     true
 }

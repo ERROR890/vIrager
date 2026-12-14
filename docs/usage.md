@@ -26,24 +26,24 @@ package has the built tools and the tracks, and only exists for Windows x64.
 
 ## Install from a checkout
 
-Install the [prerequisites](../README.md#prerequisites) first: Git, uv and Visual Studio 2022 Build Tools with **Desktop development with C++** (x64 compiler, Windows SDK, CMake), all available through winget. CMake can also come from PATH.
+Install the [prerequisites](../README.md#prerequisites) first: Git, uv, Rust and Visual Studio 2022 Build Tools with **Desktop development with C++** (the MSVC linker and Windows SDK Rust uses), all available through winget.
 
 ~~~powershell
 uv sync --locked
 uv run --locked python record.py --help
 ~~~
 
-Build the tools: `virage.dll` (Rust), and ScriptHook VI with the C++ plugins for `--scripthook`.
+Build `virage.dll` (Rust, `crates/virage`):
 
 ~~~powershell
 uv run --locked python prepare_tools.py
 ~~~
 
-uv selects Python 3.12 from `.python-version`. The runner uses the Python standard library. Preparation builds `virage.dll` with `cargo`, fetches and verifies the pinned ScriptHook VI commit, and builds it and the plugins, all under `local/tools/`. It reuses an equivalent build. Use `--cmake` to select an executable explicitly.
+uv selects Python 3.12 from `.python-version`. The runner uses the Python standard library. Preparation builds `virage.dll` with `cargo` into `local/tools/`; cargo rebuilds only what changed. Nothing else is built or downloaded: VIrage uses no ScriptHook and no C++ since 0.7.
 
 ## Record with Victory
 
-Pass the port executable as `--executable` and the main game executable as `--game`. VIrage uses the latter’s parent directory for the game files. Both paths are required. Use a Victory-compatible port that [can load DLLs](../README.md#the-port-must-load-dlls), the supported title’s Xbox 1.0.2.1 files and optionally a local `<title-id>/saves` directory. Keep local inputs under `local/` and captures under `runs/`. Git ignores both directories.
+Pass the port executable as `--executable` and the main game executable as `--game`. VIrage uses the latter’s parent directory for the game files. Both paths are required. Use a [port](../README.md#which-ports-work) and the supported title’s Xbox 1.0.2.1 files. Keep local inputs under `local/` and captures under `runs/`. Git ignores both directories.
 
 ~~~powershell
 uv run --locked python record.py --track virage-reference --executable 'D:\Victory\victory.exe' `
@@ -67,10 +67,10 @@ track before it starts the game.
 ## What a run does
 
 1. The runner waits for the PC to be idle (`--max-background-cpu`, `--max-background-gpu`, `--idle-timeout`), creates the run folder in `runs/` and an empty data folder for the game inside it.
-2. It starts the port with the game and `virage.dll`: through the port's DLL list (`VICTORY_LOAD_DLLS`, `KELVAROQ_LOAD_DLLS` or `--load-dlls-env`), through a mods folder (`--mods-dir`) or by loading it itself (`--inject`).
+2. It starts the port with the game and loads `virage.dll` into it. A port that reads a DLL list (`VICTORY_LOAD_DLLS`, `KELVAROQ_LOAD_DLLS` or `--load-dlls-env`) loads the same file a little earlier; with `--mods-dir` the port loads it from its mods folder instead.
 3. Once the game is in memory, `virage.dll` changes it there, never on disk, and only on build 1.0.2.1:
    - the startup screens (legal notices, profile, "press a key", setup) are never created, so no key is sent;
-   - the game lists no save, so every run is a new game, even if the port provides a save;
+   - the game lists no save, so every run is a new game, even if the port provides a save, and every save it asks to write completes without writing, so no save is ever written;
    - the prologue scripts (opening cinematic, prison scene and its messages) never start, and script fade-outs are off;
    - the gameplay HUD (area names, status bars, radar) is not drawn.
 4. `virage.dll` then flies the track: for each pass, the scripted camera is shown on the route from the first frame, the character hidden, the world streaming around the camera. It writes `scenario.jsonl`, captures every frame in `presents.csv` and writes process counters to `metrics/virage.jsonl`.
@@ -82,7 +82,7 @@ Set port options through its environment, `--arg=VALUE` or `--victory-arg=VALUE`
 
 | Option | Default | Use |
 | --- | --- | --- |
-| `--track NAME_OR_PATH` | required | A built-in track (`virage-reference`, `atlantic`, …) or a TOML file. See the [scenario guide](scenarios.md). |
+| `--track NAME_OR_PATH` | required (optional with `--scout`) | A built-in track (`virage-reference`, `atlantic`, …) or a TOML file. See the [scenario guide](scenarios.md). |
 | `--executable PATH` (`--victory`) | required | The port that runs the game. |
 | `--game PATH` | required | The game's `game_scarlett_master.exe`; its folder holds the game files. |
 | `--title-settings PATH` | none | A `<data>/<title id>` folder whose game and profile settings the run starts with (`settings.ini`, `storage/settings`, profile settings). Saves next to them are never copied. |
@@ -94,8 +94,8 @@ Set port options through its environment, `--arg=VALUE` or `--victory-arg=VALUE`
 | `--load-dlls-env NAME` | `VICTORY_LOAD_DLLS`, `KELVAROQ_LOAD_DLLS` | The variable the port reads its DLL list from. Repeat it. See [Other ports](#other-ports). |
 | `--env-prefix PREFIX` | `VICTORY_`, `KELVAROQ_` | The prefix of the port's data, cache and key settings. Repeat it. |
 | `--mods-dir PATH` | none | A folder whose DLLs the port loads by itself. |
-| `--inject` | off | The runner loads `virage.dll` into a port that loads no DLLs. |
-| `--scripthook` | off | Fly with ScriptHook VI and the C++ plugins, as before 0.6. See [ScriptHook or virage.dll](#scripthook-or-viragedll). |
+| `--no-inject` | off | Do not load `virage.dll` into the port from the runner; rely on the port's DLL list or `--mods-dir`. (`--inject`, from 0.6, is now the default and still accepted.) |
+| `--scout` | off | Start the game with the route scout instead of a benchmark, to write a track by playing. See [Author a zone by playing](scenarios.md#author-a-zone-by-playing). |
 | `--startup-timeout SECONDS` | 300 | Time allowed to reach the first flight event. |
 | `--idle-timeout SECONDS` | 30 | Time allowed for the PC to become idle before the launch. |
 | `--max-background-cpu PERCENT` | 15 | Total CPU from other programs above which the run waits, or is marked `contaminated` if it happens during the capture. |
@@ -106,8 +106,7 @@ Set port options through its environment, `--arg=VALUE` or `--victory-arg=VALUE`
 
 | Variable | Use |
 | --- | --- |
-| `VIRAGE_FLIGHT=0` | Same as `--scripthook`. The runner sets `VIRAGE_FLIGHT` for the port itself. |
-| `BENCHMARK_*` | Set by the runner for each run (track, passes, run folder). Do not set them by hand. |
+| `VIRAGE_FLIGHT`, `VIRAGE_SCOUT`, `BENCHMARK_*` | Set by the runner for each run (mode, track, passes, run folder). Do not set them by hand. |
 
 
 ## Record with the Kelvaroq engine
@@ -123,24 +122,28 @@ uv run --locked python record.py --track virage-reference `
 
 Kelvaroq's own launcher stops a run after about 30 s without a new event. That cuts the 172-second fast drive short, so run a complete `virage-reference` capture through `record.py`.
 
-## ScriptHook or virage.dll
+## Record with MiniXS
 
-Since 0.6, `virage.dll` flies the route and captures the frames itself: ScriptHook VI and the C++ plugins are not loaded. `--scripthook` (or `VIRAGE_FLIGHT=0`) keeps the former way, for setups built around it. Both write the same `scenario.jsonl` and `presents.csv`; `run.json` says which one ran (`launch.rust_flight`). Only camera passes fly with `virage.dll`: stationary and input passes need `--scripthook`.
+`MiniXS.exe` (larp) is recognised by its name: the runner sets its settings under `LARP_*` as well as `VICTORY_*`. It starts `MiniXS.exe run <game> --execute` by default, and `MiniXS.exe play <game>` when the first `--arg` is `play` or when a `play`-only flag such as `--res`, `--dlss` or `--fps` is passed. The separate log that `play` names on its console is copied into the run folder.
+
+## Without ScriptHook
+
+Since 0.6 `virage.dll` flies the route and captures the frames itself, and since 0.7 it is the only way: ScriptHook VI, the C++ plugins and `--scripthook` are gone. Every route is flown by the camera; tracks written for the former `actor`, `position` or `smooth` motions still load and are flown by the camera too.
 
 ## Other ports
 
-The runner gives the port the DLL to load (`virage.dll`; with `--scripthook`, `virage.dll` then ScriptHook's `shvi_core.dll`) in `VICTORY_LOAD_DLLS` and `KELVAROQ_LOAD_DLLS`, and its data, cache and key settings under the `VICTORY_` and `KELVAROQ_` prefixes. For another port, set what it reads:
+The runner gives the port the DLL to load (`virage.dll`) in `VICTORY_LOAD_DLLS` and `KELVAROQ_LOAD_DLLS`, and its data, cache and key settings under the `VICTORY_` and `KELVAROQ_` prefixes. For another port, set what it reads:
 
 | Option | Use |
 | --- | --- |
 | `--load-dlls-env NAME` | The variable the port reads its DLL list from. Repeat it for several. It replaces the two defaults. |
 | `--env-prefix PREFIX` | The prefix of the port's settings, such as `OTHER_` for `OTHER_DATA_DIR`. Repeat it for several. It replaces the two defaults. |
-| `--inject` | For a port that loads no DLLs at all: the runner loads `virage.dll` into the port itself, right after starting it, and the port gets no DLL list. If that fails, the run stops with `hook_not_loaded`. Not with `--mods-dir`. The idea comes from [BenchFlight](https://github.com/fixafail/BenchFlight); none of its code is used. |
-| `--mods-dir PATH` | The folder whose DLLs the port loads by itself. The runner puts `virage.dll` there for the run, and removes it at the end, whatever the outcome. There, `virage.dll` patches the game from its own thread (and, with `--scripthook`, starts ScriptHook from the run's folder). |
+| `--no-inject` | By default the runner loads `virage.dll` into every port itself, right after starting it, as well as giving it the DLL list: a port that reads the list loads the same file earlier. If injection fails, the run stops with `hook_not_loaded`. `--no-inject` leaves loading to the port alone. With `--mods-dir` the runner does not inject. The idea of loading into any port comes from [BenchFlight](https://github.com/fixafail/BenchFlight); none of its code is used. |
+| `--mods-dir PATH` | The folder whose DLLs the port loads by itself. The runner puts `virage.dll` there for the run, and removes it at the end, whatever the outcome. There, `virage.dll` patches the game from its own thread. |
 
 With `--mods-dir`, the runner never touches the files already in the folder. It lists them in `run.json` (`launch.mods_dir.present`) and warns that other mods may change the measurement. It refuses to start if a `virage*.dll` file from an earlier run is still there: delete it with the port closed. A port that calls no function of the DLLs it loads gets the startup patches from a thread of `virage.dll`; if the port loads it after the game showed its first screens, they come too late, and the run cannot reach the world.
 
-When `virage.dll` (or, with `--scripthook`, ScriptHook) has written nothing 90 s after launch, the run stops with failure `hook_not_loaded` (code 20): the port did not load it.
+When `virage.dll` is not in the game 90 s after launch (it writes `virage-loaded.txt` in the run folder as soon as it loads), the run stops with failure `hook_not_loaded` (code 20).
 
 ~~~powershell
 uv run --locked python record.py --track virage-reference `

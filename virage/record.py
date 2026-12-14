@@ -57,16 +57,67 @@ PORT_SETTINGS = ("GAME_DIR", "DATA_DIR", "CACHE_DIR", "KEYS", "KEYS_FILE")
 
 # Victory and Kelvaroq read the DLL list and their settings under these names; other ports
 # take --load-dlls-env, --env-prefix or --mods-dir (docs/usage.md, "Other ports").
-def rust_flight() -> bool:
-    """virage.dll flies the route and captures frames itself, without ScriptHook VI or its
-    plugins. --scripthook (or VIRAGE_FLIGHT=0) keeps the former ScriptHook plugins."""
-    return os.environ.get("VIRAGE_FLIGHT", "1") != "0"
-
-
 DEFAULT_LOAD_DLLS_ENV = ("VICTORY_LOAD_DLLS", "KELVAROQ_LOAD_DLLS")
 DEFAULT_ENV_PREFIXES = ("VICTORY_", "KELVAROQ_")
-# ScriptHook writes shvi/shvi.log as it starts: without it after this long, the port did
-# not load it.
+# MiniXS (larp) reads LARP_* settings and also has a `play` subcommand. Detection and the
+# `play` command line come from Androtim's pull request #22.
+LARP_LOAD_DLLS_ENV = ("LARP_LOAD_DLLS", "VICTORY_LOAD_DLLS")
+LARP_ENV_PREFIXES = ("LARP_", "VICTORY_")
+LARP_PLAY_FLAGS = frozenset(
+    {
+        "--res",
+        "--dlss",
+        "--framegen",
+        "--framegen-ready",
+        "--fg-type",
+        "--fps",
+        "--series-s",
+        "--preload",
+        "--set",
+    }
+)
+
+
+def is_larp_port(executable):
+    """True for `MiniXS.exe` / `larp.exe` and versioned variants."""
+    stem = executable.stem.lower()
+    return stem in {"larp", "minixs"} or stem.startswith(("larp-", "larp_", "minixs-", "minixs_"))
+
+
+def build_port_command(executable, game_exe, target_args, title_args):
+    """Return `(subcommand, argv)` to start the port.
+
+    MiniXS takes `play <game>` when `--arg=play` comes first or a play-only flag
+    such as `--res` is given; every other port takes `run <game> --execute`.
+    """
+    args = list(target_args)
+    if is_larp_port(executable) and (
+        (args and args[0] == "play") or any(a.split("=", 1)[0] in LARP_PLAY_FLAGS for a in args)
+    ):
+        if args and args[0] == "play":
+            args = args[1:]
+        subcommand, command = "play", [executable, "play", game_exe, *args]
+    else:
+        subcommand, command = "run", [executable, "run", game_exe, "--execute", *args]
+    if title_args:
+        command += ["--", *title_args]
+    return subcommand, command
+
+
+def port_log_path(victory_log):
+    """Return the separate log `MiniXS.exe play` names on its console (`| Log: <path>`)."""
+    try:
+        text = victory_log.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    for line in text.splitlines():
+        if match := re.search(r"(?:^|\|\s*)Log:\s+(.+\.log)\s*$", line.strip()):
+            return Path(match.group(1).strip())
+    return None
+
+
+# virage.dll writes virage-loaded.txt in the run as soon as it loads: without it after this
+# long, neither the runner nor the port loaded it.
 HOOK_TIMEOUT_SECONDS = 90
 TRACKS = ROOT / "tracks"
 
@@ -469,17 +520,16 @@ def wait_for_scenario(game, run, args, passes, monitor, report):
     )
     next_nudge = None
     hook_deadline = time.monotonic() + HOOK_TIMEOUT_SECONDS
-    # The Rust flyover runs without ScriptHook: its scenario.jsonl says it loaded.
-    hook_log = event_file if rust_flight() else run / "shvi/shvi.log"
+    hook_log = run / "virage-loaded.txt"
     while time.monotonic() < deadline:
         if hook_deadline and hook_log.is_file():
             hook_deadline = None
         elif hook_deadline and time.monotonic() >= hook_deadline and game.poll() is None:
             raise RunFailure(
                 "hook_not_loaded",
-                f"The port did not load ScriptHook VI: no shvi/shvi.log after "
-                f"{HOOK_TIMEOUT_SECONDS} s. If it loads DLLs from a mods folder, pass "
-                "--mods-dir; if it reads the DLL list from another variable, pass "
+                f"virage.dll did not load into the port: no virage-loaded.txt after "
+                f"{HOOK_TIMEOUT_SECONDS} s. If the port loads DLLs from a mods folder, pass "
+                "--mods-dir; if it reads a DLL list from another variable, pass "
                 "--load-dlls-env.",
             )
         # Read what the plugin wrote before looking at the process, so a crash
@@ -496,7 +546,7 @@ def wait_for_scenario(game, run, args, passes, monitor, report):
                     if current is not None:
                         entries[current]["events"].append(event)
                     raise RunFailure(
-                        "scenario_error", f"ScriptHook {args.scenario} failed: {name}", event=name
+                        "scenario_error", f"The {args.scenario} failed: {name}", event=name
                     )
                 expected = (
                     ("setup", "teleport") if (kind, name) == ("setup", "spawn") else (kind, name)
@@ -603,8 +653,29 @@ def wait_for_scenario(game, run, args, passes, monitor, report):
     raise RunFailure(
         "scenario_timeout" if "capture_start_qpc_ns" in report else "startup_timeout",
         f"{args.scenario.capitalize()} timed out waiting for {waiting_for}; "
-        "see scenario.jsonl and shvi/shvi.log",
+        "see scenario.jsonl and victory.log",
     )
+
+
+def wait_for_scout(game, run):
+    """The route scout: the game stays open until the player closes it."""
+    print(
+        "Scout: in the game, F9 marks the player's position, M records the camera, N drives; "
+        f"lines added to commands.txt place the player. Files: {run / 'scout'}. "
+        "Close the game to finish.",
+        flush=True,
+    )
+    deadline = time.monotonic() + HOOK_TIMEOUT_SECONDS
+    while game.poll() is None:
+        if deadline and (run / "virage-loaded.txt").is_file():
+            deadline = None
+        elif deadline and time.monotonic() >= deadline:
+            raise RunFailure(
+                "hook_not_loaded",
+                f"virage.dll did not load into the port: no virage-loaded.txt after "
+                f"{HOOK_TIMEOUT_SECONDS} s.",
+            )
+        time.sleep(1)
 
 
 def write_hang_dump(pid, path):
@@ -750,7 +821,7 @@ def pass_environment(index, settings, run):
     return {f"BENCHMARK_P{index}_{key}": str(value) for key, value in values.items()}
 
 
-def add_loader(hook, mods_dir, report):
+def add_loader(dll, mods_dir, report):
     """Puts virage.dll in the port's mods folder for this run; nothing else changes."""
     present = sorted(path.name for path in mods_dir.iterdir())
     target = mods_dir / "virage.dll"
@@ -762,7 +833,7 @@ def add_loader(hook, mods_dir, report):
             file=sys.stderr,
             flush=True,
         )
-    shutil.copy2(check_file(hook / "virage.dll"), target)
+    shutil.copy2(dll, target)
     report["launch"]["mods_dir"]["added"].append(target.name)
 
 
@@ -780,32 +851,24 @@ def record(args, passes):
     """Launch the game once and run every pass of the track in it, in order."""
     executable = check_file(args.executable)
     game_exe = check_file(args.game)
-    hook = args.tools.resolve() / "shvi"
     executable_digest = digest(executable)
-    for name in (
-        "shvi_core.dll",
-        "plugins/hello_engine.asi",
-        "natives/1794606036.json",
-        "revision.txt",
-    ):
-        check_file(hook / name)
-    hook_revision = (hook / "revision.txt").read_text(encoding="utf-8").splitlines()
-    if len(hook_revision) != 2:
-        raise ValueError("Refresh the ScriptHook runtime with prepare_tools.py")
+    # The game is always started with no save, straight into the world, by virage.dll,
+    # which then flies the route and records the frames.
+    boot_dll = check_file(args.tools.resolve() / "virage.dll")
     build = {
         "executable_sha256": executable_digest,
         "victory_sha256": executable_digest,
-        "hook_revision": hook_revision[0],
-        "hook_patch": hook_revision[1],
+        "virage_dll_sha256": digest(boot_dll),
     }
-    scenario_plugin = check_file(hook / "scenarios/benchmark_flyover.asi")
-    # The game is always started with no save, straight into the world, by virage.dll.
-    boot_dll = check_file(hook / "virage.dll")
     title_settings = args.title_settings.resolve(strict=True) if args.title_settings else None
     if title_settings and not title_settings_files(title_settings):
         raise ValueError(f"--title-settings: no game or profile settings in {title_settings}")
-    load_dlls_env = args.load_dlls_env or list(DEFAULT_LOAD_DLLS_ENV)
-    env_prefixes = args.env_prefix or list(DEFAULT_ENV_PREFIXES)
+    larp_port = is_larp_port(executable)
+    load_dlls_env = args.load_dlls_env or list(
+        LARP_LOAD_DLLS_ENV if larp_port else DEFAULT_LOAD_DLLS_ENV
+    )
+    env_prefixes = args.env_prefix or list(LARP_ENV_PREFIXES if larp_port else DEFAULT_ENV_PREFIXES)
+    subcommand, command = build_port_command(executable, game_exe, args.target_arg, args.title_arg)
     mods_dir = args.mods_dir.resolve(strict=True) if args.mods_dir else None
     if mods_dir and not mods_dir.is_dir():
         raise ValueError(f"--mods-dir: not a folder: {mods_dir}")
@@ -836,11 +899,7 @@ def record(args, passes):
             "background_cpu_percent": args.max_background_cpu,
             "background_gpu_engine_percent": args.max_background_gpu,
         },
-        "frame_source": (
-            "virage.dll DXGI Present/Present1 vtable, dominant swap chain"
-            if rust_flight()
-            else "ScriptHook VI DXGI Present/Present1 entry, dominant swap chain"
-        ),
+        "frame_source": "virage.dll DXGI Present/Present1 vtable, dominant swap chain",
         "launch": {
             "launcher": "victory",
             "args": args.target_arg,
@@ -856,9 +915,6 @@ def record(args, passes):
     }
     if first.anchor is not None:
         report["scenario"]["expected_anchor_radius_m"] = first.anchor_radius
-    thread_context = hook / "thread_context.txt"
-    if thread_context.is_file():
-        report["build"]["hook_thread_context"] = thread_context.read_text(encoding="utf-8").strip()
     if "VICTORY_WINDOW_MAX" in os.environ:
         report["launch"]["window_max"] = os.environ["VICTORY_WINDOW_MAX"]
     report_path = run / "run.json"
@@ -867,7 +923,9 @@ def record(args, passes):
     if args.wpr:
         report["diagnostic"] = True
         report["wpr"] = {"status": "pending"}
-    report["launch"].update(load_dlls_env=load_dlls_env, env_prefix=env_prefixes)
+    report["launch"].update(
+        load_dlls_env=load_dlls_env, env_prefix=env_prefixes, subcommand=subcommand
+    )
     save_report(report_path, report)
     game = monitor = None
     added = []
@@ -900,42 +958,44 @@ def record(args, passes):
             ).hexdigest()
         environment["VICTORY_DATA_DIR"] = str(data)
         report["boot_dll_sha256"] = digest(boot_dll)
-        shutil.copytree(hook, run / "shvi")
-        (run / "shvi/plugins/hello_engine.asi").unlink()
-        # A log left by an earlier use of the tools would read as this game loading.
-        (run / "shvi/shvi.log").unlink(missing_ok=True)
-        shutil.copy2(scenario_plugin, run / "shvi/plugins")
-        dlls = [run / "shvi" / "virage.dll"]
-        if not rust_flight():
-            dlls.append(run / "shvi" / "shvi_core.dll")
-        else:
-            report["launch"]["rust_flight"] = True
-        dll_list = ";".join(map(str, dlls))
+        run_dll = run / "virage.dll"
+        shutil.copy2(boot_dll, run_dll)
+        dll_list = str(run_dll)
         environment.update(
             VICTORY_GAME_DIR=str(game_exe.parent),
-            BENCHMARK_SHVI_ROOT=str(run),
             BENCHMARK_GAME_EXE=str(game_exe),
             BENCHMARK_FRAME_FILE=str(raw_frames),
             BENCHMARK_SCENARIO_STARTUP_TIMEOUT=str(args.startup_timeout),
             BENCHMARK_PASS_COUNT=str(len(passes)),
-            # Lets ScriptHook run the actor flight's moves after the engine's physics
-            # jobs (opt-in in the pinned fork); without it actor passes cannot move.
-            BENCHMARK_POST_PHYSICS_TICK="1",
         )
         for index, settings in enumerate(passes, 1):
             environment.update(pass_environment(index, settings, run))
         # The script camera shows the route from the first frame of each pass; the hidden
         # character only keeps the world streaming around it.
         environment["BENCHMARK_CAMERA_ONLY"] = "1"
-        # virage.dll flies the route only when told to: the --scripthook path loads it too.
-        environment["VIRAGE_FLIGHT"] = "1" if rust_flight() else "0"
+        # virage.dll flies the route, or runs the route scout with --scout.
+        environment["VIRAGE_FLIGHT"] = "0" if args.scout else "1"
+        if args.scout:
+            scout_dir = run / "scout"
+            scout_dir.mkdir()
+            environment.update(VIRAGE_SCOUT="1", BENCHMARK_SCOUT_DIR=str(scout_dir))
+            report["mode"] = "scout"
         # The boot DLL (crates/virage) skips the startup screens: no key is needed.
         environment.update(VICTORY_CONTROLS="keyboard", VICTORY_KEYS="")
         for setting in ("VICTORY_KEYS_FROM", "VICTORY_INPUT_REPLAY"):
             environment.pop(setting, None)
         (run / "flight-input.txt").touch()
-        for prefix in ("VICTORY", "KELVAROQ"):
+        for prefix in ("VICTORY", "KELVAROQ", "LARP"):
             environment.pop(f"{prefix}_KEYS_FILE", None)
+        if larp_port or "LARP_" in env_prefixes:
+            environment.update(LARP_CONTROLS="keyboard", LARP_KEYS="")
+            for setting in (
+                "LARP_KEYS_FROM",
+                "LARP_INPUT_REPLAY",
+                "LARP_INPUT_SCRIPT",
+                "LARP_PRELOAD",
+            ):
+                environment.pop(setting, None)
         if any(settings.camera_nudge_s for settings in passes):
             report["scenario"]["camera_nudge_s"] = min(
                 settings.camera_nudge_s for settings in passes if settings.camera_nudge_s
@@ -952,13 +1012,15 @@ def record(args, passes):
             environment.pop(f"{prefix}LOAD_DLLS", None)
         for name in load_dlls_env:
             environment[name] = dll_list
-        if args.inject:
-            for name in load_dlls_env:
-                environment.pop(name, None)
+        # Every port: the runner loads virage.dll into it after starting it. A port that
+        # reads the DLL list loads the same file earlier, from the same path, so the two
+        # are one module; with --mods-dir the port loads its own copy instead.
+        inject_dll = not args.no_inject and not mods_dir
+        if inject_dll:
             environment["BENCHMARK_BOOT_FALLBACK"] = "1"
-            report["launch"]["inject"] = True
+        report["launch"]["inject"] = inject_dll
         if mods_dir:
-            add_loader(hook, mods_dir, report)
+            add_loader(boot_dll, mods_dir, report)
             added = report["launch"]["mods_dir"]["added"]
             environment["BENCHMARK_BOOT_FALLBACK"] = "1"
         with (
@@ -967,7 +1029,8 @@ def record(args, passes):
             (run / "victory.log").open("wb") as game_log,
         ):
             monitor = LoadMonitor(load_log, load_errors)
-            monitor.wait_for_idle(args)
+            if not args.scout:
+                monitor.wait_for_idle(args)
             if args.wpr:
                 instance = f"VIrage-{run.name}"
                 try:
@@ -992,19 +1055,20 @@ def record(args, passes):
                     ) from error
                 wpr_instance = instance
                 report["wpr"]["status"] = "recording"
-            command = [executable, "run", game_exe, "--execute", *args.target_arg]
-            if args.title_arg:
-                command += ["--", *args.title_arg]
             game = subprocess.Popen(
                 command, env=environment, cwd=run, stdout=game_log, stderr=subprocess.STDOUT
             )
-            if args.inject:
+            if inject_dll:
                 try:
-                    inject(game.pid, str(hook / "virage.dll"))
+                    inject(game.pid, str(run_dll))
                 except OSError as error:
                     raise RunFailure("hook_not_loaded", str(error)) from error
-            disturbed = wait_for_scenario(game, run, args, passes, monitor, report)
-            report["status"] = "contaminated" if disturbed else "complete"
+            if args.scout:
+                wait_for_scout(game, run)
+                report["status"] = "complete"
+            else:
+                disturbed = wait_for_scenario(game, run, args, passes, monitor, report)
+                report["status"] = "contaminated" if disturbed else "complete"
     except KeyboardInterrupt:
         report.update(
             status="cancelled", reason="Interrupted by operator", failure={"code": "cancelled"}
@@ -1096,6 +1160,13 @@ def record(args, passes):
                     reason=f"Cannot read frame data: {error}",
                     failure={"code": "frame_data"},
                 )
+        port_log = port_log_path(run / "victory.log")
+        if port_log and port_log.is_file() and port_log.resolve().parent != run.resolve():
+            try:
+                shutil.copy2(port_log, run / port_log.name)
+                report["launch"]["port_log"] = port_log.name
+            except OSError as error:
+                report.setdefault("cleanup_errors", []).append(f"Cannot copy {port_log}: {error}")
         report["finished_utc"] = datetime.now(UTC).isoformat()
         save_report(report_path, report)
     print(f"{report['status']}: {report_path}")
@@ -1148,7 +1219,7 @@ def main():
     parser.add_argument(
         "--title-arg", action="append", default=[], help="Repeat with --title-arg=VALUE"
     )
-    parser.add_argument("--track", required=True, help="Built-in track name or path to a TOML file")
+    parser.add_argument("--track", help="Built-in track name or path to a TOML file")
     parser.add_argument("--wpr", action="store_true", help="Record a Windows ETW diagnostic trace")
     parser.add_argument(
         "--load-dlls-env",
@@ -1171,14 +1242,18 @@ def main():
         "the run and is removed after it",
     )
     parser.add_argument(
-        "--inject",
+        "--no-inject",
         action="store_true",
-        help="Load virage.dll into the port from the runner, for a port that loads no DLLs",
+        help="Do not load virage.dll into the port from the runner: rely on the port's DLL "
+        "list or --mods-dir alone",
     )
+    # Before 0.7 injection was opt-in; it is the default now.
+    parser.add_argument("--inject", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument(
-        "--scripthook",
+        "--scout",
         action="store_true",
-        help="Fly with ScriptHook VI and the C++ plugins, as before 0.6, instead of virage.dll",
+        help="Start the game with the route scout instead of a benchmark, to write a track "
+        "by playing (docs/scenarios.md); --track is then optional",
     )
     parser.add_argument(
         "--startup-timeout",
@@ -1205,10 +1280,10 @@ def main():
         help="Highest busiest-GPU-engine %% from other programs before and during the run",
     )
     args = parser.parse_args()
-    if args.inject and args.mods_dir:
-        parser.error("--inject and --mods-dir both load virage.dll: use one")
-    if args.scripthook:
-        os.environ["VIRAGE_FLIGHT"] = "0"
+    if args.track is None and not args.scout:
+        parser.error("the following arguments are required: --track")
+    if args.scout:
+        args.track = args.track or "virage-reference"
     if args.startup_timeout < 1 or args.idle_timeout < 1:
         parser.error("Timeouts must be positive")
     if not all(0 <= value <= 100 for value in (args.max_background_cpu, args.max_background_gpu)):
