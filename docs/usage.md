@@ -91,6 +91,7 @@ The runner gives the port the DLL to load (`virage.dll`; with `--scripthook`, `v
 | --- | --- |
 | `--load-dlls-env NAME` | The variable the port reads its DLL list from. Repeat it for several. It replaces the two defaults. |
 | `--env-prefix PREFIX` | The prefix of the port's settings, such as `OTHER_` for `OTHER_DATA_DIR`. Repeat it for several. It replaces the two defaults. |
+| `--inject` | For a port that loads no DLLs at all: the runner loads `virage.dll` into the port itself, right after starting it, and the port gets no DLL list. If that fails, the run stops with `hook_not_loaded`. Not with `--mods-dir`. The idea comes from [BenchFlight](https://github.com/fixafail/BenchFlight); none of its code is used. |
 | `--mods-dir PATH` | The folder whose DLLs the port loads by itself. The runner puts `virage.dll` there for the run, and removes it at the end, whatever the outcome. There, `virage.dll` patches the game from its own thread (and, with `--scripthook`, starts ScriptHook from the run's folder). |
 
 With `--mods-dir`, the runner never touches the files already in the folder. It lists them in `run.json` (`launch.mods_dir.present`) and warns that other mods may change the measurement. It refuses to start if a `virage*.dll` file from an earlier run is still there: delete it with the port closed. A port that calls no function of the DLLs it loads gets the startup patches from a thread of `virage.dll`; if the port loads it after the game showed its first screens, they come too late, and the run cannot reach the world.

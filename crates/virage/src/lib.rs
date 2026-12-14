@@ -7,8 +7,11 @@
 //! A port that calls neither (one that loads DLLs from a mods folder: record.py
 //! --mods-dir puts this DLL there for the run, with BENCHMARK_BOOT_FALLBACK=1) gets the
 //! same patches from a thread started when this DLL loads: it finds the title's image in
-//! memory (`title`) and patches it as soon as its code reads as expected. That thread
-//! also starts ScriptHook VI from the run's folder, as nothing else loads it then.
+//! memory (`title`) and patches it as soon as its code reads as expected. With
+//! --scripthook that thread also starts ScriptHook VI from the run's folder, as nothing
+//! else loads it then. record.py --inject gets here too: it loads this DLL into the port
+//! itself, so the port needs no DLL list at all (the approach of BenchFlight,
+//! https://github.com/fixafail/BenchFlight; ideas only, none of its code).
 
 mod boot;
 mod flight;
@@ -55,13 +58,21 @@ fn on_title_mapped(title: *const TitleInfo) -> i32 {
         return 0;
     }
     eprintln!("virage: patching from the port's mapped-title call");
-    let base = title.image_base as usize;
+    if activate(title.image_base as usize) {
+        0
+    } else {
+        2
+    }
+}
+
+/// The boot patches, then, in flight mode, our own tick, frame capture and counters.
+fn activate(base: usize) -> bool {
     if !boot::install(base) {
-        return 2;
+        return false;
     }
     // Our own tick: the flyover without ScriptHook (VIRAGE_FLIGHT=1), or the research probe.
     // Both take script_call, which ScriptHook VI hooks too: the runner loads one or the other.
-    let flight = std::env::var_os("VIRAGE_FLIGHT").is_some_and(|v| v == "1");
+    let flight = flight_mode();
     if (flight || std::env::var_os("VIRAGE_NATIVE_PROBE").is_some_and(|v| v == "1"))
         && tick::install(base)
         && flight
@@ -71,7 +82,11 @@ fn on_title_mapped(title: *const TitleInfo) -> i32 {
         std::thread::spawn(present::install);
         stats::start();
     }
-    0
+    true
+}
+
+fn flight_mode() -> bool {
+    std::env::var_os("VIRAGE_FLIGHT").is_some_and(|v| v == "1")
 }
 
 #[unsafe(no_mangle)]
@@ -113,7 +128,10 @@ fn start_scripthook() {
 }
 
 fn fallback() {
-    std::thread::spawn(start_scripthook);
+    // In flight mode this DLL flies the route itself: ScriptHook VI stays unloaded.
+    if !flight_mode() {
+        std::thread::spawn(start_scripthook);
+    }
     let Some(header) = title::read_file_header() else {
         return;
     };
@@ -130,7 +148,7 @@ fn fallback() {
             eprintln!(
                 "virage: patching from the load-time thread (the port made no mapped-title call)"
             );
-            boot::install(base);
+            activate(base);
             return;
         }
         std::thread::sleep(std::time::Duration::from_millis(1));

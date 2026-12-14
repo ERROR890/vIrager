@@ -263,3 +263,26 @@ def test_unknown_track_is_a_usage_error():
         capture_output=True,
     )
     assert result.returncode == 2
+
+
+def test_inject_loads_virage_dll_from_the_runner(launch, monkeypatch):
+    calls = []
+    monkeypatch.setattr("virage.record.inject", lambda pid, dll: calls.append((pid, dll)))
+    code, report = launch("complete", "--inject")
+    assert code == 0, report.get("reason")
+    [environment] = launch.environments
+    # The port gets no DLL list: the runner loads virage.dll itself.
+    assert "VICTORY_LOAD_DLLS" not in environment and "KELVAROQ_LOAD_DLLS" not in environment
+    assert environment["BENCHMARK_BOOT_FALLBACK"] == "1"
+    assert report["launch"]["inject"] is True
+    [(pid, dll)] = calls
+    assert pid > 0 and dll.endswith("virage.dll")
+
+
+def test_failed_injection_is_hook_not_loaded(launch, monkeypatch):
+    def refuse(pid, dll):
+        raise OSError("refused")
+
+    monkeypatch.setattr("virage.record.inject", refuse)
+    code, report = launch("complete", "--inject")
+    assert report["failure"]["code"] == "hook_not_loaded"
