@@ -839,7 +839,11 @@ def record(args, passes):
             "background_cpu_percent": args.max_background_cpu,
             "background_gpu_engine_percent": args.max_background_gpu,
         },
-        "frame_source": "ScriptHook VI DXGI Present/Present1 entry, dominant swap chain",
+        "frame_source": (
+            "virage.dll DXGI Present/Present1 vtable, dominant swap chain"
+            if rust_flight()
+            else "ScriptHook VI DXGI Present/Present1 entry, dominant swap chain"
+        ),
         "launch": {
             "launcher": "victory",
             "args": args.target_arg,

@@ -15,7 +15,9 @@ mod flight;
 mod hook;
 mod memory;
 mod natives;
+mod present;
 mod script;
+mod stats;
 mod tick;
 mod title;
 
@@ -65,6 +67,9 @@ fn on_title_mapped(title: *const TitleInfo) -> i32 {
         && flight
     {
         script::start(base, flight::run);
+        // Frames and process counters: ScriptHook VI's probe is not loaded in this mode.
+        std::thread::spawn(present::install);
+        stats::start();
     }
     0
 }
