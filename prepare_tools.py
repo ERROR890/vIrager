@@ -131,18 +131,34 @@ def find_cmake(explicit):
     raise ValueError("Install CMake or pass its executable path with --cmake")
 
 
+def build_virage(root):
+    """Build the Rust DLL (crates/virage) into `root`/shvi/virage.dll. Cargo rebuilds only
+    what changed, so this runs every time."""
+    if not shutil.which("cargo"):
+        raise ValueError("Install Rust (rustup, x86_64-pc-windows-msvc) and add cargo to PATH")
+    target = root / "rust-target"
+    subprocess.run(
+        ["cargo", "build", "--release", "--locked", "-p", "virage", "--target-dir", target],
+        check=True,
+        cwd=ROOT,
+    )
+    output = root / "shvi" / "virage.dll"
+    output.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(target / "release" / "virage.dll", output)
+    print(f"VIrage DLL: {output}")
+
+
 def prepare(root, cmake, sources_output=None):
     """Build into `root`. With `sources_output`, always build, and copy there the exact
     sources used: ScriptHook with our changes and the libraries CMake fetched."""
     root.mkdir(parents=True, exist_ok=True)
+    build_virage(root)
     probe = (ROOT / "present-probe.inc").read_text(encoding="utf-8")
     scenarios = ("benchmark_lighting", "benchmark_flyover", "benchmark_aircraft", "route_scout")
     sources = {
         name: (ROOT / "plugins" / name).with_suffix(".cpp").read_text(encoding="utf-8")
         for name in scenarios
     }
-    # Loaded by the port before the game's code runs, for a start without a save.
-    boot = (ROOT / "plugins" / "virage_boot.cpp").read_text(encoding="utf-8")
     # Put in a port's mods folder for a run: loads the two DLLs above from the run.
     loader = (ROOT / "plugins" / "virage_loader.cpp").read_text(encoding="utf-8")
     headers = {
@@ -156,7 +172,6 @@ def prepare(root, cmake, sources_output=None):
         + probe
         + "".join(headers.values())
         + "".join(sources.values())
-        + boot
         + loader
         + repr(natives)
     )
@@ -172,7 +187,6 @@ def prepare(root, cmake, sources_output=None):
             (bundle / item).is_file()
             for item in (
                 "shvi_core.dll",
-                "virage_boot.dll",
                 "virage_loader.dll",
                 "plugins/hello_engine.asi",
                 "natives/1794606036.json",
@@ -227,8 +241,6 @@ def prepare(root, cmake, sources_output=None):
             for name, source in sources.items():
                 (project / f"{name}.cpp").write_text(source, encoding="utf-8")
                 cmake_file.write(f"\nshvi_add_mod({name} SOURCES {name}.cpp NO_INSTALL)\n")
-            (project / "virage_boot.cpp").write_text(boot, encoding="utf-8")
-            cmake_file.write("\nadd_library(virage_boot SHARED virage_boot.cpp)\n")
             (project / "virage_loader.cpp").write_text(loader, encoding="utf-8")
             cmake_file.write("\nadd_library(virage_loader SHARED virage_loader.cpp)\n")
         subprocess.run(
@@ -246,7 +258,6 @@ def prepare(root, cmake, sources_output=None):
                 "4",
                 "--target",
                 "shvi_core",
-                "virage_boot",
                 "virage_loader",
                 "hello_engine",
                 *scenarios,
@@ -256,7 +267,6 @@ def prepare(root, cmake, sources_output=None):
         marker.unlink(missing_ok=True)
         for target, destination in (
             ("shvi_core.dll", "shvi_core.dll"),
-            ("virage_boot.dll", "virage_boot.dll"),
             ("virage_loader.dll", "virage_loader.dll"),
             ("hello_engine.asi", "plugins/hello_engine.asi"),
             *((f"{name}.asi", f"scenarios/{name}.asi") for name in scenarios),

@@ -43,7 +43,7 @@ def launch(tmp_path, monkeypatch, write_track):
             "port/victory.exe",
             "game/game.exe",
             "tools/shvi/shvi_core.dll",
-            "tools/shvi/virage_boot.dll",
+            "tools/shvi/virage.dll",
             "tools/shvi/virage_loader.dll",
             "tools/shvi/plugins/hello_engine.asi",
             "tools/shvi/natives/1794606036.json",
@@ -130,7 +130,7 @@ def test_run_without_a_save_starts_directly(launch, monkeypatch):
     run = Path(environment["BENCHMARK_RUN_DIR"])
     # The boot DLL is loaded before ScriptHook, into an empty data folder of the run's own.
     dlls = environment["VICTORY_LOAD_DLLS"].split(";")
-    assert [Path(dll).name for dll in dlls] == ["virage_boot.dll", "shvi_core.dll"]
+    assert [Path(dll).name for dll in dlls] == ["virage.dll", "shvi_core.dll"]
     assert environment["VICTORY_DATA_DIR"] == environment["KELVAROQ_DATA_DIR"] == str(run / "data")
     assert environment["BENCHMARK_CAMERA_ONLY"] == "1"
     # No input of any kind reaches the game.
@@ -201,7 +201,7 @@ def test_other_port_variables(launch):
     assert code == 0, report.get("reason")
     [environment] = launch.environments
     dlls = environment["OTHER_DLLS"].split(";")
-    assert [Path(dll).name for dll in dlls] == ["virage_boot.dll", "shvi_core.dll"]
+    assert [Path(dll).name for dll in dlls] == ["virage.dll", "shvi_core.dll"]
     assert "VICTORY_LOAD_DLLS" not in environment and "KELVAROQ_LOAD_DLLS" not in environment
     assert environment["OTHER_DATA_DIR"] == environment["VICTORY_DATA_DIR"]
     assert "KELVAROQ_DATA_DIR" not in environment

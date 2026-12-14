@@ -2,9 +2,9 @@
 // them (record.py --mods-dir copies this file there for the run, then removes it).
 //
 // DllMain starts one thread, which runs once the loader lock is released, like ScriptHook
-// VI's own proxy loader: it loads virage_boot.dll, then shvi_core.dll, from the run's
+// VI's own proxy loader: it loads virage.dll, then shvi_core.dll, from the run's
 // ScriptHook folder (BENCHMARK_SHVI_ROOT\shvi), and calls shvi_core_start. ScriptHook then
-// finds the title itself, in this process or in the runner that maps it. virage_boot.dll
+// finds the title itself, in this process or in the runner that maps it. virage.dll
 // patches the title from its own load-time thread (BENCHMARK_BOOT_FALLBACK=1).
 #include <windows.h>
 
@@ -21,8 +21,8 @@ DWORD WINAPI load(void*) {
         return 1;
     }
     const std::wstring shvi = std::wstring(root, length) + L"\\shvi\\";
-    if (!LoadLibraryW((shvi + L"virage_boot.dll").c_str())) {
-        std::fprintf(stderr, "virage_loader: virage_boot.dll not loaded (error %lu)\n", GetLastError());
+    if (!LoadLibraryW((shvi + L"virage.dll").c_str())) {
+        std::fprintf(stderr, "virage_loader: virage.dll not loaded (error %lu)\n", GetLastError());
     }
     HMODULE core = LoadLibraryW((shvi + L"shvi_core.dll").c_str());
     if (!core) {

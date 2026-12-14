@@ -793,8 +793,8 @@ def record(args, passes):
         "hook_patch": hook_revision[1],
     }
     scenario_plugin = check_file(hook / "scenarios/benchmark_flyover.asi")
-    # The game is always started with no save, straight into the world, by virage_boot.dll.
-    boot_dll = check_file(hook / "virage_boot.dll")
+    # The game is always started with no save, straight into the world, by virage.dll.
+    boot_dll = check_file(hook / "virage.dll")
     title_settings = args.title_settings.resolve(strict=True) if args.title_settings else None
     if title_settings and not title_settings_files(title_settings):
         raise ValueError(f"--title-settings: no game or profile settings in {title_settings}")
@@ -895,9 +895,7 @@ def record(args, passes):
         # A log left by an earlier use of the tools would read as this game loading.
         (run / "shvi/shvi.log").unlink(missing_ok=True)
         shutil.copy2(scenario_plugin, run / "shvi/plugins")
-        dll_list = ";".join(
-            [str(run / "shvi" / "virage_boot.dll"), str(run / "shvi" / "shvi_core.dll")]
-        )
+        dll_list = ";".join([str(run / "shvi" / "virage.dll"), str(run / "shvi" / "shvi_core.dll")])
         environment.update(
             VICTORY_GAME_DIR=str(game_exe.parent),
             BENCHMARK_SHVI_ROOT=str(run),
@@ -914,7 +912,7 @@ def record(args, passes):
         # The script camera shows the route from the first frame of each pass; the hidden
         # character only keeps the world streaming around it.
         environment["BENCHMARK_CAMERA_ONLY"] = "1"
-        # The boot DLL (plugins/virage_boot.cpp) skips the startup screens: no key is needed.
+        # The boot DLL (crates/virage) skips the startup screens: no key is needed.
         environment.update(VICTORY_CONTROLS="keyboard", VICTORY_KEYS="")
         for setting in ("VICTORY_KEYS_FROM", "VICTORY_INPUT_REPLAY"):
             environment.pop(setting, None)

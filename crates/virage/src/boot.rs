@@ -1,0 +1,116 @@
+//! Starts the game straight into the world, with no save, by changing its code in memory.
+//!
+//! Addresses are RVAs in game_scarlett_master.exe 1.0.2.1. Each change first checks the
+//! bytes it replaces and refuses any other build, leaving the game as it is. The exe on
+//! disk is never touched, no key is pressed and no save is written.
+//!
+//! 1. Startup screens. The front-end graph (hash 0xBAAB6434: legal notices, landing,
+//!    profile, "press Enter", setup) is put on the UI manager by one call; we drop that
+//!    call, so none of those pages is ever created. Boot phases 3 and 13 then wait for the
+//!    state machines those pages drive; we take each wait's exit at once (jne -> jmp).
+//! 2. Prologue. story000 starts the opening cinematic and the prologue through the game's
+//!    "start script by name hash" function, kept in a pointer set while the game starts
+//!    up. We put our own function in that pointer: it refuses the prologue's scripts
+//!    (thread id 0, as when a start fails) and passes every other start on.
+//! 3. Fade. The story fades the screen out as it starts, and the refused prologue is what
+//!    would fade it back in: script fade-outs return at once.
+//! 4. Saves. The call that lists the saves found at boot returns none, so the game starts a
+//!    new game whatever saves the port gives it.
+//! 5. HUD. The HUD render stage is skipped: no area names, status bars or radar.
+
+use std::sync::atomic::{AtomicPtr, AtomicUsize, Ordering};
+
+use crate::memory::{matches, write};
+
+const PHASE3_WAIT: (usize, &[u8]) = (0x21B7097, &[0x84, 0xC0, 0x75, 0x18]); // test al, al; jne
+const PHASE13_WAIT: (usize, &[u8]) = (0x21B75BD, &[0x84, 0xC0, 0x75, 0x22]);
+/// The call that submits the front-end graph; also tells that the code is in place.
+pub const SUBMIT_GRAPH: (usize, &[u8]) = (0x21B8E70, &[0xE8, 0x2B, 0x0A, 0x15, 0x00]);
+const START_SCRIPT_SLOT: usize = 0x6C32278;
+/// What the slot holds until the game sets it: `xor eax, eax; ret`.
+const START_SCRIPT_STUB: (usize, &[u8]) = (0x4810, &[0x31, 0xC0, 0xC3]);
+const SCRIPT_FADE_OUT: (usize, &[u8]) = (0x3CE15F0, &[0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x70]);
+const SAVE_CATALOG: (usize, &[u8]) = (0x28D12FB, &[0xE8, 0x2C, 0xE3, 0xD0, 0x02]);
+const HUD_RENDER: (usize, &[u8]) = (0xFDAD31, &[0xE8, 0x5A, 0xAC, 0x2D, 0x02]);
+
+const NOP5: [u8; 5] = [0x0F, 0x1F, 0x44, 0x00, 0x00];
+const JMP: [u8; 1] = [0xEB];
+const RET: [u8; 1] = [0xC3];
+const EMPTY_CATALOG: [u8; 5] = [0x31, 0xC0, 0x90, 0x90, 0x90]; // xor eax, eax
+
+/// Image size the patches need, so a smaller image is refused before any read.
+pub const NEEDED_IMAGE_SIZE: u64 = START_SCRIPT_SLOT as u64 + 8;
+
+const PROLOGUE_SCRIPTS: [u32; 5] = [
+    0xF024C932, // introcredits: the opening cinematic
+    0xB5DDD565, // introprologue: the prologue mission
+    0x889F3695, // compoundpttyhouselockup: the prison
+    0xCBC14F15, // compoundpttyabandonedcommunitycenter
+    0x71BD9CF7, // started with introprologue
+];
+
+type StartScript = unsafe extern "C" fn(u64, *mut core::ffi::c_void) -> u64;
+
+static BASE: AtomicUsize = AtomicUsize::new(0);
+static START_ORIGINAL: AtomicPtr<core::ffi::c_void> = AtomicPtr::new(core::ptr::null_mut());
+
+unsafe extern "C" fn start_script(name: u64, arguments: *mut core::ffi::c_void) -> u64 {
+    if PROLOGUE_SCRIPTS.contains(&(name as u32)) {
+        return 0;
+    }
+    let original = START_ORIGINAL.load(Ordering::Acquire);
+    // SAFETY: set to the game's own function before this one is put in the slot.
+    unsafe { core::mem::transmute::<*mut core::ffi::c_void, StartScript>(original)(name, arguments) }
+}
+
+/// The pointer is filled while the game starts up: wait for it, then take its place.
+fn wrap_start_script() {
+    let base = BASE.load(Ordering::Acquire);
+    let slot = (base + START_SCRIPT_SLOT) as *mut usize;
+    let stub = base + START_SCRIPT_STUB.0;
+    for _ in 0..600_000 {
+        // SAFETY: inside the title's image (size checked by the caller).
+        let current = unsafe { core::ptr::read_volatile(slot) };
+        if current != 0 && current != stub {
+            START_ORIGINAL.store(current as *mut _, Ordering::Release);
+            unsafe { core::ptr::write_volatile(slot, start_script as *const () as usize) };
+            eprintln!("virage: prologue scripts refused");
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    eprintln!("virage: start-script pointer never set; prologue not refused");
+}
+
+/// Patches the title mapped at `base`. Returns false, changing nothing, on another build.
+pub fn install(base: usize) -> bool {
+    BASE.store(base, Ordering::Release);
+    let sites = [
+        ("phase 3 wait", PHASE3_WAIT),
+        ("phase 13 wait", PHASE13_WAIT),
+        ("front-end graph", SUBMIT_GRAPH),
+        ("start-script stub", START_SCRIPT_STUB),
+        ("script fade out", SCRIPT_FADE_OUT),
+        ("save catalogue", SAVE_CATALOG),
+        ("HUD render", HUD_RENDER),
+    ];
+    // Check every site first, so another build is left entirely as it is.
+    for (name, (rva, bytes)) in sites {
+        if !matches(base + rva, bytes) {
+            eprintln!("virage: {name}: unexpected code, nothing patched (another build?)");
+            return false;
+        }
+    }
+    let written = write(base + PHASE3_WAIT.0 + 2, &JMP)
+        && write(base + PHASE13_WAIT.0 + 2, &JMP)
+        && write(base + SUBMIT_GRAPH.0, &NOP5)
+        && write(base + SCRIPT_FADE_OUT.0, &RET)
+        && write(base + SAVE_CATALOG.0, &EMPTY_CATALOG)
+        && write(base + HUD_RENDER.0, &NOP5);
+    if !written {
+        return false;
+    }
+    std::thread::spawn(wrap_start_script);
+    eprintln!("virage: startup screens, script fade-outs, saves and HUD disabled");
+    true
+}

@@ -86,6 +86,7 @@ the `virage` command instead, use `uv tool install virage-bench`, or
 | [Git](https://git-scm.com/) | `prepare_tools.py` fetches the pinned ScriptHook VI revision | `winget install --id Git.Git -e` |
 | [uv](https://docs.astral.sh/uv/) | Installs Python 3.12 and the locked dependencies | `winget install --id astral-sh.uv -e` |
 | Visual Studio 2022 Build Tools: **Desktop development with C++** (MSVC x64, Windows SDK, CMake) | Builds ScriptHook VI and the benchmark plugins | see below |
+| [Rust](https://rustup.rs/) (`x86_64-pc-windows-msvc`) | Builds `virage.dll`, the in-game DLL (`crates/virage`) | `winget install --id Rustlang.Rustup -e` |
 
 Install the tools in one go from a PowerShell window. Accept the UAC prompt
 for the Build Tools, then open a new terminal so `git` and `uv` are on PATH.
@@ -93,6 +94,7 @@ for the Build Tools, then open a new terminal so `git` and `uv` are on PATH.
 ~~~powershell
 winget install --id Git.Git -e --source winget
 winget install --id astral-sh.uv -e --source winget
+winget install --id Rustlang.Rustup -e --source winget
 winget install --id Microsoft.VisualStudio.2022.BuildTools -e --source winget `
     --override "--add Microsoft.VisualStudio.Workload.VCTools --includeRecommended --passive --wait"
 ~~~
