@@ -681,9 +681,7 @@ def pass_report(index, settings):
         route["requested_speed_mps"] = settings.requested_speed_mps
     if settings.densities:
         route.update(settings.densities)
-    if settings.flight_motion == "actor":
-        route.update(altitude_agl_m=[3, 30], route_tolerance_m=6, checkpoint_tolerance_m=2)
-    elif settings.flight_motion == "camera":
+    if settings.flight_motion == "camera":
         route.update(route_tolerance_m=6, checkpoint_tolerance_m=2)
     if settings.flight_path is not None:
         route["path"] = {
@@ -695,9 +693,7 @@ def pass_report(index, settings):
         "name": settings.pass_name,
         "id": "camera-path-v1"
         if settings.flight_path is not None
-        else {"actor": "actor-flyover-v1", "camera": "camera-flyover-v1"}.get(
-            settings.flight_motion, "flyover-v4"
-        ),
+        else {"camera": "camera-flyover-v1"}.get(settings.flight_motion, "flyover-v4"),
         "requested_seconds": settings.seconds,
         "route": route,
     }
@@ -724,8 +720,8 @@ def pass_environment(index, settings, run):
         "FLIGHT_FROM_SPAWN": 0,
         "FLIGHT_INPUT": 0,
         "FLIGHT_INPUT_REPOSITION": 0,
-        "FLIGHT_SMOOTH": int(settings.flight_motion in {"smooth", "actor", "camera"}),
-        "FLIGHT_ACTOR": int(settings.flight_motion == "actor"),
+        "FLIGHT_SMOOTH": int(settings.flight_motion in {"smooth", "camera"}),
+        "FLIGHT_ACTOR": 0,
         "FLIGHT_CAMERA": int(settings.flight_motion == "camera"),
         "FLIGHT_HOUR": settings.flight_hour,
         "FLIGHT_HOUR_AFTER_HALF": (
@@ -1189,12 +1185,6 @@ def main():
             )
             print(f"Track {settings.track}: pass {index}/{len(passes)} {name}", flush=True)
         print(expected_duration(passes), flush=True)
-        if any(settings.flight_motion == "actor" for settings in passes):
-            print(
-                'Deprecated: motion = "actor" moves the character and can stutter. '
-                'Use motion = "camera" (track virage-reference); see docs/scenarios.md.',
-                flush=True,
-            )
         return record(args, passes)
     except (ValueError, OSError, OverflowError) as error:
         parser.exit(EXIT_CODES["usage"], f"{error}\n")
