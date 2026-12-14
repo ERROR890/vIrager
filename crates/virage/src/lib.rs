@@ -131,7 +131,15 @@ fn fallback() {
     let Some(header) = title::read_file_header() else {
         return;
     };
-    for _ in 0..600_000 {
+    // Polls every millisecond while the game starts, so the patches land before its first
+    // screens; a slow port gets up to 15 minutes, polled less often after the first two.
+    let started = std::time::Instant::now();
+    loop {
+        let waited = started.elapsed().as_secs();
+        if waited >= 900 {
+            eprintln!("virage: the title never appeared in memory; nothing patched");
+            return;
+        }
         if CLAIMED.load(Ordering::Acquire) {
             return;
         }
@@ -147,7 +155,11 @@ fn fallback() {
             activate(base);
             return;
         }
-        std::thread::sleep(std::time::Duration::from_millis(1));
+        std::thread::sleep(std::time::Duration::from_millis(if waited < 120 {
+            1
+        } else {
+            250
+        }));
     }
 }
 

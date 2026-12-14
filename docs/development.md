@@ -8,7 +8,7 @@
 | [record.py](../record.py) | Run `virage` from a checkout |
 | [prepare_tools.py](../prepare_tools.py) | Build `virage.dll`; fetch, verify and build the pinned ScriptHook VI revision |
 | [tracks/](../tracks/) | Built-in routes, timing and starting conditions |
-| [virage/inject.py](../virage/inject.py) | `--inject`: load `virage.dll` into a running port |
+| [virage/inject.py](../virage/inject.py) | Load `virage.dll` into the running port |
 | [crates/virage/](../crates/virage/) | `virage.dll` (Rust): boot patches, script tick, flight, frame capture, counters |
 | [plugins/](../plugins/) | C++ flyover and `route_scout`, for `--scripthook` and route recording |
 | [present-probe.inc](../present-probe.inc) | Capture DXGI presentation calls |

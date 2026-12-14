@@ -14,26 +14,21 @@
 | Requirement | Why |
 | --- | --- |
 | Windows 10/11 x64 | The port, the game and the load sampler are Windows-only |
-| A [port that can load DLLs](#the-port-must-load-dlls) | Runs the game and loads ScriptHook |
+| A [port](#which-ports-work) | Runs the game; VIrage loads its DLL into it |
 | The game's Xbox 1.0.2.1 files | `--game` points to `game_scarlett_master.exe` in that folder |
 
-### The port must load DLLs
+### Which ports work
 
-VIrage drives the camera from inside the game, through its own `virage.dll`
-(or ScriptHook VI with `--scripthook`). The port has to bring that DLL into the
-game's process, so **not every port works**:
+Any port that runs the game's Xbox 1.0.2.1 files. VIrage drives the camera
+from inside the game with its own `virage.dll`, and brings it into the game's
+process itself:
 
-- The port must support `VICTORY_LOAD_DLLS`: an environment variable that lists
-  DLLs to load once the game is mapped in memory, before its code runs. The port
-  also calls the `victory_on_title_mapped` function each of them exports.
-- You have nothing to set or install. VIrage ships its own ScriptHook VI, sets
-  the variable for the run and leaves the game and port folders untouched.
-- Victory does not have this originally. Use a build that includes it, or apply
-  ScriptHook VI's [`load_host_dlls.patch`](https://github.com/modpapi/scripthook-vi/blob/main/hosts/victory/load_host_dlls.patch)
-  (about 60 lines) and rebuild. Kelvaroq's engine supports it as `KELVAROQ_LOAD_DLLS`,
-  which VIrage sets too.
-- With a port that cannot load DLLs, the game starts but the benchmark never
-  does: the run ends with `startup_timeout` after five minutes.
+- The runner starts the port, then loads `virage.dll` into it. The port needs
+  nothing for this, and its folder and the game's stay untouched.
+- A port that loads DLLs for the game (`VICTORY_LOAD_DLLS`, `KELVAROQ_LOAD_DLLS`,
+  or another name given with `--load-dlls-env`) gets the same file in its list
+  and loads it a little earlier, before the game's code runs. A port that loads
+  a mods folder can use `--mods-dir`. See [Other ports](docs/usage.md#other-ports).
 - Do not load another script hook or trainer in the same run.
 
 The port must also include our fix for game saves: without it, an editor or any

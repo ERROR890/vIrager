@@ -39,6 +39,8 @@ def launch(tmp_path, monkeypatch, write_track):
     """Run record.py's command line; returns its exit code and run.json."""
     # --scripthook writes VIRAGE_FLIGHT=0 into os.environ: set it here so it is undone.
     monkeypatch.setenv("VIRAGE_FLIGHT", "1")
+    # The fake port is a Python script and virage.dll a text file: nothing to load into it.
+    monkeypatch.setattr("virage.record.inject", lambda pid, dll: None)
     files = {
         name: tmp_path / name
         for name in (
@@ -208,7 +210,7 @@ def test_default_port_settings(launch):
     assert environment["VICTORY_DATA_DIR"] == environment["KELVAROQ_DATA_DIR"]
     assert report["launch"]["load_dlls_env"] == ["VICTORY_LOAD_DLLS", "KELVAROQ_LOAD_DLLS"]
     assert report["launch"]["env_prefix"] == ["VICTORY_", "KELVAROQ_"]
-    assert "BENCHMARK_BOOT_FALLBACK" not in environment
+    assert environment["BENCHMARK_BOOT_FALLBACK"] == "1"
 
 
 def test_other_port_variables(launch):
@@ -268,15 +270,23 @@ def test_unknown_track_is_a_usage_error():
 def test_inject_loads_virage_dll_from_the_runner(launch, monkeypatch):
     calls = []
     monkeypatch.setattr("virage.record.inject", lambda pid, dll: calls.append((pid, dll)))
-    code, report = launch("complete", "--inject")
+    code, report = launch("complete")
     assert code == 0, report.get("reason")
     [environment] = launch.environments
-    # The port gets no DLL list: the runner loads virage.dll itself.
-    assert "VICTORY_LOAD_DLLS" not in environment and "KELVAROQ_LOAD_DLLS" not in environment
+    # By default the runner loads virage.dll itself, the same file as in the port's list.
+    assert environment["VICTORY_LOAD_DLLS"].endswith("virage.dll")
     assert environment["BENCHMARK_BOOT_FALLBACK"] == "1"
     assert report["launch"]["inject"] is True
     [(pid, dll)] = calls
-    assert pid > 0 and dll.endswith("virage.dll")
+    assert pid > 0 and dll == environment["VICTORY_LOAD_DLLS"]
+
+
+def test_no_inject_leaves_loading_to_the_port(launch, monkeypatch):
+    calls = []
+    monkeypatch.setattr("virage.record.inject", lambda pid, dll: calls.append(pid))
+    code, report = launch("complete", "--no-inject")
+    assert code == 0, report.get("reason")
+    assert calls == [] and report["launch"]["inject"] is False
 
 
 def test_failed_injection_is_hook_not_loaded(launch, monkeypatch):
@@ -284,5 +294,5 @@ def test_failed_injection_is_hook_not_loaded(launch, monkeypatch):
         raise OSError("refused")
 
     monkeypatch.setattr("virage.record.inject", refuse)
-    code, report = launch("complete", "--inject")
+    code, report = launch("complete")
     assert report["failure"]["code"] == "hook_not_loaded"

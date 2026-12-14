@@ -43,7 +43,7 @@ uv selects Python 3.12 from `.python-version`. The runner uses the Python standa
 
 ## Record with Victory
 
-Pass the port executable as `--executable` and the main game executable as `--game`. VIrage uses the latter’s parent directory for the game files. Both paths are required. Use a Victory-compatible port that [can load DLLs](../README.md#the-port-must-load-dlls), the supported title’s Xbox 1.0.2.1 files and optionally a local `<title-id>/saves` directory. Keep local inputs under `local/` and captures under `runs/`. Git ignores both directories.
+Pass the port executable as `--executable` and the main game executable as `--game`. VIrage uses the latter’s parent directory for the game files. Both paths are required. Use a [port](../README.md#which-ports-work) and the supported title’s Xbox 1.0.2.1 files. Keep local inputs under `local/` and captures under `runs/`. Git ignores both directories.
 
 ~~~powershell
 uv run --locked python record.py --track virage-reference --executable 'D:\Victory\victory.exe' `
@@ -67,7 +67,7 @@ track before it starts the game.
 ## What a run does
 
 1. The runner waits for the PC to be idle (`--max-background-cpu`, `--max-background-gpu`, `--idle-timeout`), creates the run folder in `runs/` and an empty data folder for the game inside it.
-2. It starts the port with the game and `virage.dll`: through the port's DLL list (`VICTORY_LOAD_DLLS`, `KELVAROQ_LOAD_DLLS` or `--load-dlls-env`), through a mods folder (`--mods-dir`) or by loading it itself (`--inject`).
+2. It starts the port with the game and loads `virage.dll` into it. A port that reads a DLL list (`VICTORY_LOAD_DLLS`, `KELVAROQ_LOAD_DLLS` or `--load-dlls-env`) loads the same file a little earlier; with `--mods-dir` the port loads it from its mods folder instead.
 3. Once the game is in memory, `virage.dll` changes it there, never on disk, and only on build 1.0.2.1:
    - the startup screens (legal notices, profile, "press a key", setup) are never created, so no key is sent;
    - the game lists no save, so every run is a new game, even if the port provides a save;
@@ -94,7 +94,7 @@ Set port options through its environment, `--arg=VALUE` or `--victory-arg=VALUE`
 | `--load-dlls-env NAME` | `VICTORY_LOAD_DLLS`, `KELVAROQ_LOAD_DLLS` | The variable the port reads its DLL list from. Repeat it. See [Other ports](#other-ports). |
 | `--env-prefix PREFIX` | `VICTORY_`, `KELVAROQ_` | The prefix of the port's data, cache and key settings. Repeat it. |
 | `--mods-dir PATH` | none | A folder whose DLLs the port loads by itself. |
-| `--inject` | off | The runner loads `virage.dll` into a port that loads no DLLs. |
+| `--no-inject` | off | Do not load `virage.dll` into the port from the runner; rely on the port's DLL list or `--mods-dir`. (`--inject`, from 0.6, is now the default and still accepted.) |
 | `--scripthook` | off | Fly with ScriptHook VI and the C++ plugins, as before 0.6. See [ScriptHook or virage.dll](#scripthook-or-viragedll). |
 | `--startup-timeout SECONDS` | 300 | Time allowed to reach the first flight event. |
 | `--idle-timeout SECONDS` | 30 | Time allowed for the PC to become idle before the launch. |
@@ -135,7 +135,7 @@ The runner gives the port the DLL to load (`virage.dll`; with `--scripthook`, `v
 | --- | --- |
 | `--load-dlls-env NAME` | The variable the port reads its DLL list from. Repeat it for several. It replaces the two defaults. |
 | `--env-prefix PREFIX` | The prefix of the port's settings, such as `OTHER_` for `OTHER_DATA_DIR`. Repeat it for several. It replaces the two defaults. |
-| `--inject` | For a port that loads no DLLs at all: the runner loads `virage.dll` into the port itself, right after starting it, and the port gets no DLL list. If that fails, the run stops with `hook_not_loaded`. Not with `--mods-dir`. The idea comes from [BenchFlight](https://github.com/fixafail/BenchFlight); none of its code is used. |
+| `--no-inject` | By default the runner loads `virage.dll` into every port itself, right after starting it, as well as giving it the DLL list: a port that reads the list loads the same file earlier. If injection fails, the run stops with `hook_not_loaded`. `--no-inject` leaves loading to the port alone. With `--mods-dir` the runner does not inject. The idea of loading into any port comes from [BenchFlight](https://github.com/fixafail/BenchFlight); none of its code is used. |
 | `--mods-dir PATH` | The folder whose DLLs the port loads by itself. The runner puts `virage.dll` there for the run, and removes it at the end, whatever the outcome. There, `virage.dll` patches the game from its own thread (and, with `--scripthook`, starts ScriptHook from the run's folder). |
 
 With `--mods-dir`, the runner never touches the files already in the folder. It lists them in `run.json` (`launch.mods_dir.present`) and warns that other mods may change the measurement. It refuses to start if a `virage*.dll` file from an earlier run is still there: delete it with the port closed. A port that calls no function of the DLLs it loads gets the startup patches from a thread of `virage.dll`; if the port loads it after the game showed its first screens, they come too late, and the run cannot reach the world.

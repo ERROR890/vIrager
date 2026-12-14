@@ -952,11 +952,13 @@ def record(args, passes):
             environment.pop(f"{prefix}LOAD_DLLS", None)
         for name in load_dlls_env:
             environment[name] = dll_list
-        if args.inject:
-            for name in load_dlls_env:
-                environment.pop(name, None)
+        # Every port: the runner loads virage.dll into it after starting it. A port that
+        # reads the DLL list loads the same file earlier, from the same path, so the two
+        # are one module; with --mods-dir the port loads its own copy instead.
+        inject_dll = not args.no_inject and not mods_dir
+        if inject_dll:
             environment["BENCHMARK_BOOT_FALLBACK"] = "1"
-            report["launch"]["inject"] = True
+        report["launch"]["inject"] = inject_dll
         if mods_dir:
             add_loader(hook, mods_dir, report)
             added = report["launch"]["mods_dir"]["added"]
@@ -998,9 +1000,9 @@ def record(args, passes):
             game = subprocess.Popen(
                 command, env=environment, cwd=run, stdout=game_log, stderr=subprocess.STDOUT
             )
-            if args.inject:
+            if inject_dll:
                 try:
-                    inject(game.pid, str(hook / "virage.dll"))
+                    inject(game.pid, str(run / "shvi" / "virage.dll"))
                 except OSError as error:
                     raise RunFailure("hook_not_loaded", str(error)) from error
             disturbed = wait_for_scenario(game, run, args, passes, monitor, report)
@@ -1171,10 +1173,13 @@ def main():
         "the run and is removed after it",
     )
     parser.add_argument(
-        "--inject",
+        "--no-inject",
         action="store_true",
-        help="Load virage.dll into the port from the runner, for a port that loads no DLLs",
+        help="Do not load virage.dll into the port from the runner: rely on the port's DLL "
+        "list or --mods-dir alone",
     )
+    # Before 0.7 injection was opt-in; it is the default now.
+    parser.add_argument("--inject", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument(
         "--scripthook",
         action="store_true",
@@ -1205,8 +1210,6 @@ def main():
         help="Highest busiest-GPU-engine %% from other programs before and during the run",
     )
     args = parser.parse_args()
-    if args.inject and args.mods_dir:
-        parser.error("--inject and --mods-dir both load virage.dll: use one")
     if args.scripthook:
         os.environ["VIRAGE_FLIGHT"] = "0"
     if args.startup_timeout < 1 or args.idle_timeout < 1:
