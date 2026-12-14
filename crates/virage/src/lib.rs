@@ -11,17 +11,19 @@
 //! also starts ScriptHook VI from the run's folder, as nothing else loads it then.
 
 mod boot;
+mod flight;
 mod hook;
 mod memory;
 mod natives;
+mod script;
 mod tick;
 mod title;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use windows_sys::Win32::Foundation::{HINSTANCE, TRUE};
-use windows_sys::core::BOOL;
 use windows_sys::Win32::System::SystemServices::DLL_PROCESS_ATTACH;
+use windows_sys::core::BOOL;
 
 /// What the port passes to `*_on_title_mapped`.
 #[repr(C)]
@@ -38,7 +40,9 @@ static CLAIMED: AtomicBool = AtomicBool::new(false);
 
 fn on_title_mapped(title: *const TitleInfo) -> i32 {
     // SAFETY: the port passes a valid TitleInfo or null.
-    let Some(title) = (unsafe { title.as_ref() }) else { return 1 };
+    let Some(title) = (unsafe { title.as_ref() }) else {
+        return 1;
+    };
     if (title.struct_size as usize) < size_of::<TitleInfo>()
         || title.image_base.is_null()
         || title.image_size < boot::NEEDED_IMAGE_SIZE
@@ -53,10 +57,14 @@ fn on_title_mapped(title: *const TitleInfo) -> i32 {
     if !boot::install(base) {
         return 2;
     }
-    // Research for now: our own tick and native calls (they take script_call before
-    // ScriptHook VI can, so only with VIRAGE_NATIVE_PROBE=1).
-    if std::env::var_os("VIRAGE_NATIVE_PROBE").is_some_and(|v| v == "1") {
-        tick::install(base);
+    // Our own tick: the flyover without ScriptHook (VIRAGE_FLIGHT=1), or the research probe.
+    // Both take script_call, which ScriptHook VI hooks too: the runner loads one or the other.
+    let flight = std::env::var_os("VIRAGE_FLIGHT").is_some_and(|v| v == "1");
+    if (flight || std::env::var_os("VIRAGE_NATIVE_PROBE").is_some_and(|v| v == "1"))
+        && tick::install(base)
+        && flight
+    {
+        script::start(base, flight::run);
     }
     0
 }
@@ -80,7 +88,9 @@ fn start_scripthook() {
         eprintln!("virage: BENCHMARK_SHVI_ROOT is not set; ScriptHook VI not loaded");
         return;
     };
-    let path = std::path::Path::new(&root).join("shvi").join("shvi_core.dll");
+    let path = std::path::Path::new(&root)
+        .join("shvi")
+        .join("shvi_core.dll");
     let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
     // SAFETY: a NUL-terminated path; outside DllMain, so not under the loader lock.
     let core = unsafe { LoadLibraryW(wide.as_ptr()) };
@@ -99,7 +109,9 @@ fn start_scripthook() {
 
 fn fallback() {
     std::thread::spawn(start_scripthook);
-    let Some(header) = title::read_file_header() else { return };
+    let Some(header) = title::read_file_header() else {
+        return;
+    };
     for _ in 0..600_000 {
         if CLAIMED.load(Ordering::Acquire) {
             return;
@@ -110,7 +122,9 @@ fn fallback() {
             if CLAIMED.swap(true, Ordering::AcqRel) {
                 return;
             }
-            eprintln!("virage: patching from the load-time thread (the port made no mapped-title call)");
+            eprintln!(
+                "virage: patching from the load-time thread (the port made no mapped-title call)"
+            );
             boot::install(base);
             return;
         }
@@ -119,9 +133,15 @@ fn fallback() {
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn DllMain(_module: HINSTANCE, reason: u32, _reserved: *mut core::ffi::c_void) -> BOOL {
+pub extern "system" fn DllMain(
+    _module: HINSTANCE,
+    reason: u32,
+    _reserved: *mut core::ffi::c_void,
+) -> BOOL {
     // Only starts a thread: the loader lock is held here.
-    if reason == DLL_PROCESS_ATTACH && std::env::var_os("BENCHMARK_BOOT_FALLBACK").is_some_and(|v| v == "1") {
+    if reason == DLL_PROCESS_ATTACH
+        && std::env::var_os("BENCHMARK_BOOT_FALLBACK").is_some_and(|v| v == "1")
+    {
         std::thread::spawn(fallback);
     }
     TRUE

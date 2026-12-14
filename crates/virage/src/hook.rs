@@ -4,7 +4,9 @@
 //! Only for targets whose first `stolen` bytes are whole, position-independent instructions
 //! (checked against the expected bytes by the caller).
 
-use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_RESERVE, PAGE_EXECUTE_READWRITE, VirtualAlloc};
+use windows_sys::Win32::System::Memory::{
+    MEM_COMMIT, MEM_RESERVE, PAGE_EXECUTE_READWRITE, VirtualAlloc,
+};
 
 use crate::memory::write;
 
@@ -19,7 +21,14 @@ fn absolute_jump(to: usize) -> [u8; 14] {
 pub fn install(target: usize, stolen: usize, detour: usize) -> Option<usize> {
     assert!(stolen >= 14);
     // SAFETY: a fresh executable allocation, written before anything calls it.
-    let trampoline = unsafe { VirtualAlloc(core::ptr::null(), stolen + 14, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE) };
+    let trampoline = unsafe {
+        VirtualAlloc(
+            core::ptr::null(),
+            stolen + 14,
+            MEM_COMMIT | MEM_RESERVE,
+            PAGE_EXECUTE_READWRITE,
+        )
+    };
     if trampoline.is_null() {
         return None;
     }
@@ -27,7 +36,11 @@ pub fn install(target: usize, stolen: usize, detour: usize) -> Option<usize> {
     // SAFETY: the stolen bytes were checked readable and as expected by the caller.
     unsafe {
         core::ptr::copy_nonoverlapping(target as *const u8, trampoline as *mut u8, stolen);
-        core::ptr::copy_nonoverlapping(absolute_jump(target + stolen).as_ptr(), (trampoline + stolen) as *mut u8, 14);
+        core::ptr::copy_nonoverlapping(
+            absolute_jump(target + stolen).as_ptr(),
+            (trampoline + stolen) as *mut u8,
+            14,
+        );
     }
     let mut patch = vec![0x90u8; stolen];
     patch[..14].copy_from_slice(&absolute_jump(detour));

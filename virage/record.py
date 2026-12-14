@@ -52,8 +52,16 @@ def title_settings_files(root):
 
 
 PORT_SETTINGS = ("GAME_DIR", "DATA_DIR", "CACHE_DIR", "KEYS", "KEYS_FILE")
+
+
 # Victory and Kelvaroq read the DLL list and their settings under these names; other ports
 # take --load-dlls-env, --env-prefix or --mods-dir (docs/usage.md, "Other ports").
+def rust_flight() -> bool:
+    """Step 3 of the Rust port, research: virage.dll flies the route itself, without
+    ScriptHook VI or its plugins (camera motion only; no frame capture yet)."""
+    return os.environ.get("VIRAGE_FLIGHT") == "1"
+
+
 DEFAULT_LOAD_DLLS_ENV = ("VICTORY_LOAD_DLLS", "KELVAROQ_LOAD_DLLS")
 DEFAULT_ENV_PREFIXES = ("VICTORY_", "KELVAROQ_")
 # ScriptHook writes shvi/shvi.log as it starts: without it after this long, the port did
@@ -460,7 +468,8 @@ def wait_for_scenario(game, run, args, passes, monitor, report):
     )
     next_nudge = None
     hook_deadline = time.monotonic() + HOOK_TIMEOUT_SECONDS
-    hook_log = run / "shvi/shvi.log"
+    # The Rust flyover (VIRAGE_FLIGHT=1) runs without ScriptHook: its scenario.jsonl says it loaded.
+    hook_log = event_file if rust_flight() else run / "shvi/shvi.log"
     while time.monotonic() < deadline:
         if hook_deadline and hook_log.is_file():
             hook_deadline = None
@@ -895,7 +904,12 @@ def record(args, passes):
         # A log left by an earlier use of the tools would read as this game loading.
         (run / "shvi/shvi.log").unlink(missing_ok=True)
         shutil.copy2(scenario_plugin, run / "shvi/plugins")
-        dll_list = ";".join([str(run / "shvi" / "virage.dll"), str(run / "shvi" / "shvi_core.dll")])
+        dlls = [run / "shvi" / "virage.dll"]
+        if not rust_flight():
+            dlls.append(run / "shvi" / "shvi_core.dll")
+        else:
+            report["launch"]["rust_flight"] = True
+        dll_list = ";".join(map(str, dlls))
         environment.update(
             VICTORY_GAME_DIR=str(game_exe.parent),
             BENCHMARK_SHVI_ROOT=str(run),

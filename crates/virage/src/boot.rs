@@ -60,7 +60,9 @@ unsafe extern "C" fn start_script(name: u64, arguments: *mut core::ffi::c_void) 
     }
     let original = START_ORIGINAL.load(Ordering::Acquire);
     // SAFETY: set to the game's own function before this one is put in the slot.
-    unsafe { core::mem::transmute::<*mut core::ffi::c_void, StartScript>(original)(name, arguments) }
+    unsafe {
+        core::mem::transmute::<*mut core::ffi::c_void, StartScript>(original)(name, arguments)
+    }
 }
 
 /// The pointer is filled while the game starts up: wait for it, then take its place.

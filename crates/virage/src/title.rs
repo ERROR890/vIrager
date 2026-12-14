@@ -18,7 +18,10 @@ fn parse(bytes: &[u8]) -> Option<Header> {
         return None;
     }
     let field = |at: usize| Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?));
-    Some(Header { time_date_stamp: field(pe + 8)?, size_of_image: field(pe + 0x18 + 0x38)? })
+    Some(Header {
+        time_date_stamp: field(pe + 8)?,
+        size_of_image: field(pe + 0x18 + 0x38)?,
+    })
 }
 
 /// The header of the file BENCHMARK_GAME_EXE names.
@@ -37,7 +40,9 @@ fn is_title(base: usize, header: &Header) -> bool {
     // SAFETY: the first page is committed and readable.
     let page = unsafe { core::slice::from_raw_parts(base as *const u8, 0x1000) };
     page.starts_with(b"MZ")
-        && parse(page).is_some_and(|h| h.time_date_stamp == header.time_date_stamp && h.size_of_image == header.size_of_image)
+        && parse(page).is_some_and(|h| {
+            h.time_date_stamp == header.time_date_stamp && h.size_of_image == header.size_of_image
+        })
 }
 
 /// The base of the title's image, once it is mapped.
@@ -46,12 +51,21 @@ pub fn find(header: &Header) -> Option<usize> {
     loop {
         let mut region: MEMORY_BASIC_INFORMATION = unsafe { core::mem::zeroed() };
         // SAFETY: VirtualQuery only describes the address space.
-        let got = unsafe { VirtualQuery(at as *const _, &mut region, size_of::<MEMORY_BASIC_INFORMATION>()) };
+        let got = unsafe {
+            VirtualQuery(
+                at as *const _,
+                &mut region,
+                size_of::<MEMORY_BASIC_INFORMATION>(),
+            )
+        };
         if got == 0 {
             return None;
         }
         let base = region.BaseAddress as usize;
-        if region.State == MEM_COMMIT && base == region.AllocationBase as usize && is_title(base, header) {
+        if region.State == MEM_COMMIT
+            && base == region.AllocationBase as usize
+            && is_title(base, header)
+        {
             return Some(base);
         }
         at = base.checked_add(region.RegionSize)?;
@@ -71,7 +85,10 @@ mod tests {
         bytes[0x88..0x8C].copy_from_slice(&0x1234u32.to_le_bytes());
         bytes[0x80 + 0x50..0x80 + 0x54].copy_from_slice(&0x9000u32.to_le_bytes());
         let header = parse(&bytes).unwrap();
-        assert_eq!((header.time_date_stamp, header.size_of_image), (0x1234, 0x9000));
+        assert_eq!(
+            (header.time_date_stamp, header.size_of_image),
+            (0x1234, 0x9000)
+        );
     }
 
     #[test]
