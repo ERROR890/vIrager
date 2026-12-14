@@ -137,6 +137,18 @@ def test_run_without_a_save_starts_directly(launch, monkeypatch):
     assert "VICTORY_KEYS_FILE" not in environment and "KELVAROQ_KEYS_FILE" not in environment
 
 
+def test_rust_flight_loads_virage_dll_alone(launch, monkeypatch):
+    # The fake port writes scenario.jsonl itself, as virage.dll does in this mode.
+    monkeypatch.setenv("VIRAGE_FLIGHT", "1")
+    code, report = launch("complete")
+    assert (code, report["status"]) == (0, "complete"), report.get("reason")
+    assert report["launch"]["rust_flight"] is True
+    assert report["frame_source"].startswith("virage.dll")
+    [environment] = launch.environments
+    dlls = environment["VICTORY_LOAD_DLLS"].split(";")
+    assert [Path(dll).name for dll in dlls] == ["virage.dll"]
+
+
 def test_background_load_contaminates_the_run(launch, monkeypatch):
     monkeypatch.setattr(FakeMonitor, "overloaded", True)
     code, report = launch("loaded")
