@@ -1,9 +1,6 @@
-//! The flyover, without ScriptHook: a port of plugins/benchmark_flyover.cpp's camera
-//! motion. Same settings (BENCHMARK_*), same events in scenario.jsonl, same per-pass
-//! telemetry (p<pass>-flight-camera.csv), so record.py reads a run the same way.
-//!
-//! Camera motion only for now: a pass asking for actor motion, input routes or a
-//! stationary pass stops with `flight_mode_not_ported` (step 5 of the Rust plan).
+//! The flyover: a scripted camera flies each pass's route while the character stays
+//! hidden at the start. Settings come from BENCHMARK_* (record.py writes them); events go
+//! to scenario.jsonl and per-pass telemetry to p<pass>-flight-camera.csv.
 //!
 //! The idea of flying a scripted camera along the route, instead of steering the game's
 //! own camera, comes from GTAVI-Bench (https://github.com/Kiloutre/GTAVI-Bench); no
@@ -109,8 +106,7 @@ impl Events {
             self.frequency, p.x, p.y, p.z
         );
         if population {
-            // Counting nearby entities needs the entity pools (ScriptHook's world_get_all):
-            // unknown here, as the C++ plugin reported when its host lacked it.
+            // Counting nearby entities needs the game's entity pools, not read here.
             line.push_str(",\"population\":{\"pedestrians\":-1,\"vehicles\":-1,\"radius_m\":40}");
         }
         if weather != 0 {
@@ -439,14 +435,6 @@ fn run_pass(events: &Events, ped: Entity, anchor: Vec3, first: bool, pass: u64) 
     let mut weather = setting("BENCHMARK_FLIGHT_WEATHER", 0) as u32;
     let weather_after_half = setting("BENCHMARK_FLIGHT_WEATHER_AFTER_HALF", 0) as u32;
     let smooth = flag("BENCHMARK_FLIGHT_SMOOTH");
-    let actor = flag("BENCHMARK_FLIGHT_ACTOR");
-    let camera = !actor && flag("BENCHMARK_FLIGHT_CAMERA");
-    // Actor motion (deprecated, and failing on this build with ScriptHook too:
-    // post_physics_move_not_scheduled), input routes and stationary passes are not ported.
-    if !camera || flag("BENCHMARK_FLIGHT_STATIONARY") || flag("BENCHMARK_FLIGHT_INPUT") {
-        events.emit("error", "flight_mode_not_ported", Vec3::ZERO);
-        return false;
-    }
     let hour_changes = read_hour_changes(seconds * 1000);
     let (Some(mut start), Some(finish), Some(hour_changes)) = (
         route_point("BENCHMARK_FLIGHT_START"),

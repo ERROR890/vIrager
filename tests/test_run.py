@@ -1,4 +1,4 @@
-"""Whole runs of record.py against a fake port: no game, no ScriptHook."""
+"""Whole runs of record.py against a fake port: no game, no DLL."""
 
 import json
 import subprocess
@@ -37,8 +37,6 @@ class FakeMonitor:
 @pytest.fixture
 def launch(tmp_path, monkeypatch, write_track):
     """Run record.py's command line; returns its exit code and run.json."""
-    # --scripthook writes VIRAGE_FLIGHT=0 into os.environ: set it here so it is undone.
-    monkeypatch.setenv("VIRAGE_FLIGHT", "1")
     # The fake port is a Python script and virage.dll a text file: nothing to load into it.
     monkeypatch.setattr("virage.record.inject", lambda pid, dll: None)
     files = {
@@ -46,12 +44,7 @@ def launch(tmp_path, monkeypatch, write_track):
         for name in (
             "port/victory.exe",
             "game/game.exe",
-            "tools/shvi/shvi_core.dll",
-            "tools/shvi/virage.dll",
-            "tools/shvi/plugins/hello_engine.asi",
-            "tools/shvi/natives/1794606036.json",
-            "tools/shvi/scenarios/benchmark_flyover.asi",
-            "tools/shvi/revision.txt",
+            "tools/virage.dll",
             "title/7952987A/settings.ini",
             "title/7952987A/saves/slot/save.dat",
             "title/7952987A/saves/u/p/SettingsProfileSettings~1",
@@ -123,36 +116,36 @@ def test_title_settings_without_the_save(launch, tmp_path):
     assert not (title / "saves/slot").exists()
 
 
-def test_scripthook_run_starts_directly(launch, monkeypatch):
+def test_run_starts_directly_with_virage_dll(launch, monkeypatch):
     monkeypatch.setenv("VICTORY_KEYS_FILE", "left over from another session")
-    code, report = launch("complete", "--scripthook")
+    code, report = launch("complete")
     assert (code, report["status"]) == (0, "complete"), report.get("reason")
     assert report["save_mode"] == "direct"
     assert len(report["boot_dll_sha256"]) == 64
+    assert report["build"]["virage_dll_sha256"] == report["boot_dll_sha256"]
+    assert report["frame_source"].startswith("virage.dll")
     [environment] = launch.environments
     run = Path(environment["BENCHMARK_RUN_DIR"])
-    # The boot DLL is loaded before ScriptHook, into an empty data folder of the run's own.
-    dlls = environment["VICTORY_LOAD_DLLS"].split(";")
-    assert [Path(dll).name for dll in dlls] == ["virage.dll", "shvi_core.dll"]
+    # virage.dll alone, into an empty data folder of the run's own.
+    assert environment["VICTORY_LOAD_DLLS"] == str(run / "virage.dll")
     assert environment["VICTORY_DATA_DIR"] == environment["KELVAROQ_DATA_DIR"] == str(run / "data")
     assert environment["BENCHMARK_CAMERA_ONLY"] == "1"
-    assert environment["VIRAGE_FLIGHT"] == "0"
+    assert environment["VIRAGE_FLIGHT"] == "1"
+    assert "VIRAGE_SCOUT" not in environment
     # No input of any kind reaches the game.
     assert environment["VICTORY_KEYS"] == environment["KELVAROQ_KEYS"] == ""
     assert "VICTORY_KEYS_FILE" not in environment and "KELVAROQ_KEYS_FILE" not in environment
 
 
-def test_rust_flight_loads_virage_dll_alone(launch):
-    # The default: the fake port writes scenario.jsonl itself, as virage.dll does.
-    code, report = launch("complete")
+def test_scout_opens_the_game_until_it_closes(launch):
+    code, report = launch("scout", "--scout")
     assert (code, report["status"]) == (0, "complete"), report.get("reason")
-    assert report["launch"]["rust_flight"] is True
+    assert report["mode"] == "scout"
     [environment] = launch.environments
-    assert environment["VIRAGE_FLIGHT"] == "1"
-    assert report["frame_source"].startswith("virage.dll")
-    [environment] = launch.environments
-    dlls = environment["VICTORY_LOAD_DLLS"].split(";")
-    assert [Path(dll).name for dll in dlls] == ["virage.dll"]
+    run = Path(environment["BENCHMARK_RUN_DIR"])
+    assert environment["VIRAGE_SCOUT"] == "1" and environment["VIRAGE_FLIGHT"] == "0"
+    assert environment["BENCHMARK_SCOUT_DIR"] == str(run / "scout")
+    assert (run / "scout").is_dir()
 
 
 def test_background_load_contaminates_the_run(launch, monkeypatch):

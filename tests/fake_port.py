@@ -43,9 +43,12 @@ def wait_to_be_stopped():
 
 if mode == "no_hook":
     wait_to_be_stopped()
-# ScriptHook's log, as shvi_core writes it when the port loaded it.
-(run / "shvi").mkdir(exist_ok=True)
-(run / "shvi" / "shvi.log").write_text("ScriptHook VI core\n", encoding="utf-8")
+# What virage.dll writes once it is in the game.
+(run / "virage-loaded.txt").write_text("load-time thread\n", encoding="utf-8")
+if mode == "scout":
+    # The player closes the game.
+    assert os.environ["VIRAGE_SCOUT"] == "1"
+    sys.exit(0)
 if "FAKE_MODS_DIR_CHECK" in os.environ:
     # The mods folder holds the loader while the game runs.
     print("loader present:", os.environ["FAKE_MODS_DIR_CHECK"], flush=True)

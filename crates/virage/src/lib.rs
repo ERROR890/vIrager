@@ -7,11 +7,14 @@
 //! A port that calls neither (one that loads DLLs from a mods folder: record.py
 //! --mods-dir puts this DLL there for the run, with BENCHMARK_BOOT_FALLBACK=1) gets the
 //! same patches from a thread started when this DLL loads: it finds the title's image in
-//! memory (`title`) and patches it as soon as its code reads as expected. With
-//! --scripthook that thread also starts ScriptHook VI from the run's folder, as nothing
-//! else loads it then. record.py --inject gets here too: it loads this DLL into the port
-//! itself, so the port needs no DLL list at all (the approach of BenchFlight,
-//! https://github.com/fixafail/BenchFlight; ideas only, none of its code).
+//! memory (`title`) and patches it as soon as its code reads as expected. By default
+//! record.py gets here too: it loads this DLL into the port itself, so the port needs no
+//! DLL list at all (the approach of BenchFlight, https://github.com/fixafail/BenchFlight;
+//! ideas only, none of its code).
+//!
+//! After the patches, this DLL runs its own script tick (`tick`, `script`): the flyover
+//! (`flight`, VIRAGE_FLIGHT=1) with frame capture (`present`) and process counters
+//! (`stats`), or the route scout (`scout`, VIRAGE_SCOUT=1).
 
 mod boot;
 mod flight;
@@ -19,6 +22,7 @@ mod hook;
 mod memory;
 mod natives;
 mod present;
+mod scout;
 mod script;
 mod stats;
 mod tick;
@@ -43,7 +47,23 @@ pub struct TitleInfo {
 /// Set by the first path that patches the title: the port's call or the fallback thread.
 static CLAIMED: AtomicBool = AtomicBool::new(false);
 
+/// Tells record.py this DLL is in the game: virage-loaded.txt in the run's folder.
+fn mark_loaded(how: &str) {
+    if let Some(dir) = std::env::var_os("BENCHMARK_RUN_DIR").filter(|d| !d.is_empty()) {
+        use std::io::Write;
+        let path = std::path::Path::new(&dir).join("virage-loaded.txt");
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+        {
+            let _ = file.write_all(how.as_bytes());
+        }
+    }
+}
+
 fn on_title_mapped(title: *const TitleInfo) -> i32 {
+    mark_loaded("mapped-title call\n");
     // SAFETY: the port passes a valid TitleInfo or null.
     let Some(title) = (unsafe { title.as_ref() }) else {
         return 1;
@@ -65,20 +85,26 @@ fn on_title_mapped(title: *const TitleInfo) -> i32 {
     }
 }
 
-/// The boot patches, then, in flight mode, our own tick, frame capture and counters.
+/// The boot patches, then our own tick: the flyover with frame capture and counters, or the
+/// route scout.
 fn activate(base: usize) -> bool {
     if !boot::install(base) {
         return false;
     }
-    // Our own tick, for the flyover without ScriptHook (VIRAGE_FLIGHT=1).
-    // Both take script_call, which ScriptHook VI hooks too: the runner loads one or the other.
-    if flight_mode() && tick::install(base) {
+    // The route scout (record.py --scout) takes the tick instead of the flight.
+    if scout_mode() && tick::install(base) {
+        script::start(base, scout::run);
+    } else if flight_mode() && tick::install(base) {
         script::start(base, flight::run);
-        // Frames and process counters: ScriptHook VI's probe is not loaded in this mode.
+        // Frames and process counters.
         std::thread::spawn(present::install);
         stats::start();
     }
     true
+}
+
+fn scout_mode() -> bool {
+    std::env::var_os("VIRAGE_SCOUT").is_some_and(|v| v == "1")
 }
 
 fn flight_mode() -> bool {
@@ -95,39 +121,8 @@ pub extern "C" fn kelvaroq_on_title_mapped(title: *const TitleInfo) -> i32 {
     on_title_mapped(title)
 }
 
-/// Loads ScriptHook VI from BENCHMARK_SHVI_ROOT\\shvi and starts it: in a mods folder,
-/// nothing else does.
-fn start_scripthook() {
-    use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
-    let Some(root) = std::env::var_os("BENCHMARK_SHVI_ROOT") else {
-        eprintln!("virage: BENCHMARK_SHVI_ROOT is not set; ScriptHook VI not loaded");
-        return;
-    };
-    let path = std::path::Path::new(&root)
-        .join("shvi")
-        .join("shvi_core.dll");
-    let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
-    // SAFETY: a NUL-terminated path; outside DllMain, so not under the loader lock.
-    let core = unsafe { LoadLibraryW(wide.as_ptr()) };
-    if core.is_null() {
-        eprintln!("virage: {} not loaded", path.display());
-        return;
-    }
-    // SAFETY: shvi_core_start takes nothing and returns an int.
-    let Some(start) = (unsafe { GetProcAddress(core, c"shvi_core_start".as_ptr().cast()) }) else {
-        eprintln!("virage: shvi_core_start missing");
-        return;
-    };
-    let start: unsafe extern "C" fn() -> i32 = unsafe { core::mem::transmute(start) };
-    eprintln!("virage: ScriptHook VI started ({})", unsafe { start() });
-}
-
 fn fallback() {
-    // In flight mode this DLL flies the route itself: ScriptHook VI stays unloaded.
-    if !flight_mode() {
-        std::thread::spawn(start_scripthook);
-    }
+    mark_loaded("load-time thread\n");
     let Some(header) = title::read_file_header() else {
         return;
     };
