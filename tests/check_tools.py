@@ -11,7 +11,7 @@ import struct
 import sys
 from pathlib import Path
 
-SCENARIOS = ("benchmark_lighting", "benchmark_flyover", "benchmark_aircraft", "route_scout")
+SCENARIOS = ("benchmark_flyover", "route_scout")
 BINARIES = (
     "shvi_core.dll",
     "virage.dll",

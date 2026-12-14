@@ -26,7 +26,7 @@ keeps its meaning once published; new causes get new numbers.
 | 17 | `scenario_mismatch` | The events do not match the track: order, timing or start position |
 | 18 | `frame_data` | Frame intervals are missing or unreadable |
 | 19 | `tooling` | Load counters, Windows Performance Recorder or process cleanup failed |
-| 20 | `hook_not_loaded` | The port did not load ScriptHook VI: no `shvi/shvi.log` 90 s after launch. Pass `--mods-dir` or `--load-dlls-env` (see [Other ports](usage.md#other-ports)) |
+| 20 | `hook_not_loaded` | The port did not load `virage.dll` (no `scenario.jsonl` 90 s after launch; with `--scripthook`, no `shvi/shvi.log`), or `--inject` could not load it. Pass `--load-dlls-env`, `--mods-dir` or `--inject` (see [Other ports](usage.md#other-ports)) |
 
 `failure.pass` is the 1-based pass that was running, when there was one.
 
@@ -42,10 +42,7 @@ per line, and applies these rules in order:
 | `{"event": "error", "name": …}` | The scenario stopped itself: see [Scenario errors](#scenario-errors). Nothing else follows |
 | Neither, and the game process ended | Crash, or closed from outside. Report the process exit code |
 | Neither, and no frame for 12 s | The game is frozen |
-| No `scenario.jsonl`, or it stays empty | The plugin never ran, or is still waiting for the player. `shvi/shvi.log` tells which: `tick hook failed; staying inert` means ScriptHook could not start scripts, for example because another script hook was loaded first |
-
-The `aircraft` and `lighting` plugins end with `finish` / `flyover` and
-`finish` / `lighting` instead of `finish` / `session`.
+| No `scenario.jsonl`, or it stays empty | The flight never started, or is still waiting for the player. `victory.log` has the `virage:` lines of `virage.dll` (with `--scripthook`, `shvi/shvi.log` tells: `tick hook failed; staying inert` means ScriptHook could not start scripts, for example because another script hook was loaded first) |
 
 Keep your own timeout for each step: a scenario that is waiting writes nothing.
 Passes that wrote `finish` / `flyover` before a failure are valid.
@@ -63,20 +60,16 @@ ScriptHook does not provide that native.
 | --- | --- |
 | `invalid_pass_count` | `BENCHMARK_PASS_COUNT` is not 1 to 64 |
 | `pass_setting_too_long` | A pass setting is too long to be read |
-| `invalid_duration` | Duration outside 8 to 3600 s (lighting) |
 | `invalid_flight_route` | Duration, hour, step, start or end is invalid, or two route points coincide |
 | `flight_path_unreadable`, `flight_path_invalid` | The camera path the runner wrote from the track cannot be opened, or is not a list of later samples of six numbers (2 to 36000) |
 | `flight_path_needs_camera`, `flight_path_start_mismatch` | A camera path in a pass that is not in camera motion, or whose first sample is not the pass start |
 | `invalid_flight_waypoint` | A waypoint cannot be read |
-| `aircraft_invalid_route` | The aircraft route cannot be read |
-| `aircraft_start_too_far_from_save` | The route starts more than 180 m from where the save loads |
 
 ### ScriptHook build (rebuild with `prepare_tools.py`)
 
 | Name | Meaning |
 | --- | --- |
 | `post_physics_callback_unavailable` | The loaded ScriptHook has no post-physics callback |
-| `aircraft_task_api_unavailable` | The loaded ScriptHook lacks the API the aircraft scenario needs |
 
 ### Before the flight
 
@@ -84,15 +77,10 @@ ScriptHook does not provide that native.
 | --- | --- |
 | `player_or_scene_unavailable` | The player did not stay controllable under the gameplay camera before the startup timeout |
 | `player_unavailable` | No player character |
-| `camera_not_ready` | The gameplay camera has no usable direction (lighting) |
 | `actor_start_teleport_unverified` | The character did not reach the start of the pass |
 | `input_route_departure_mismatch` | An input route did not start where requested |
 | `flight_camera_initial_alignment_failed` | The camera could not be turned along the route within 60 s |
 | `script_camera_no_owner_tick_in_host`, `script_camera_native_missing`, `script_camera_no_owner_tick`, `script_camera_not_created` | Camera mode: the scripted camera could not be created (ScriptHook older than ABI 1.10, a camera native missing from the table, or no owner tick within 10 s). In actor mode the same names are only `setup` events |
-| `aircraft_spawn_task_unavailable` | The aircraft could not be requested |
-| `aircraft_not_found` | The requested aircraft did not appear |
-| `aircraft_boarding_failed` | The character did not get in |
-| `aircraft_takeoff_unverified` | The aircraft did not reach its altitude within 20 s |
 
 ### During the flight (the pass is lost; a retry may work)
 
@@ -111,8 +99,3 @@ ScriptHook does not provide that native.
 | `camera_not_on_route` | Camera mode: the rendered view stayed farther from where it was placed than the route covers in 0.25 s (at least 6 m; 12.5 m at 180 km/h) for a whole second, checked every second of the flight and at each quarter (a freeze alone does not count) |
 | `input_route_player_did_not_move` | An input route moved less than 2 m in a quarter |
 | `flight_clock_readback_mismatch`, `clock_readback_mismatch` | The game clock is not the requested hour |
-| `viewpoint_changed` | The character or view moved during a lighting capture |
-| `aircraft_low_flight_unverified` | The aircraft left its altitude band, did not move or lost its pilot |
-| `aircraft_camera_not_following` | Screen faded or camera too far from the aircraft |
-| `aircraft_off_route` | More than 25 m off the route |
-| `aircraft_destination_not_reached` | The flight ended away from its destination |

@@ -7,7 +7,6 @@
 
 use std::cell::Cell;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Instant;
 
 use crate::{hook, memory, natives};
 
@@ -41,35 +40,9 @@ unsafe extern "C" fn script_call(
         d.get() == 0
     });
     if outermost && ORIGINAL.load(Ordering::Relaxed) != 0 {
-        on_tick();
         crate::script::tick();
     }
     result
-}
-
-struct Probe {
-    started: Instant,
-    last: Option<Instant>,
-}
-
-static PROBE: std::sync::Mutex<Option<Probe>> = std::sync::Mutex::new(None);
-
-/// Research: VIRAGE_NATIVE_PROBE=1 logs the player's position once a second after 40 s.
-fn on_tick() {
-    let Ok(mut probe) = PROBE.try_lock() else {
-        return;
-    };
-    let Some(probe) = probe.as_mut() else { return };
-    if probe.started.elapsed().as_secs() < 40
-        || probe.last.is_some_and(|t| t.elapsed().as_secs() < 1)
-    {
-        return;
-    }
-    probe.last = Some(Instant::now());
-    // SAFETY: on the script thread, right after the game's own script call.
-    let ped = natives::player::ped_id();
-    let position = natives::entity::coords(ped, true);
-    eprintln!("virage: tick: player ped {:x?} at {:.1?}", ped.0, position);
 }
 
 /// Hooks `script_call`. Returns false, changing nothing, if its code is not as expected.
@@ -79,12 +52,6 @@ pub fn install(base: usize) -> bool {
     if !memory::matches(target, &SCRIPT_CALL_PROLOGUE) {
         eprintln!("virage: script_call: unexpected code, no tick");
         return false;
-    }
-    if std::env::var_os("VIRAGE_NATIVE_PROBE").is_some_and(|v| v == "1") {
-        *PROBE.lock().unwrap() = Some(Probe {
-            started: Instant::now(),
-            last: None,
-        });
     }
     if !hook::install(
         target,
