@@ -12,9 +12,9 @@ conditions and one or more measured passes. Use `--track atlantic`,
 
 The game launches once per run and plays every pass in order. Before each
 pass the character moves to that pass's start, then the pass applies its own
-hour, weather, density and route. With `--save`, the run starts from a fresh
-copy of the reference save, and only the first pass's `[start_state]` is
-checked, because the save loads once. There is no retry: if the game crashes
+hour, weather, density and route. The run never uses a save: the game
+starts a new game in an empty data folder, and only the first pass's
+`[start_state]` is checked, because the game starts once. There is no retry: if the game crashes
 or a check fails, the pass in progress fails and the run stops there. Passes
 that finished before keep their results.
 

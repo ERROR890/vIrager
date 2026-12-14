@@ -16,7 +16,6 @@
 | Windows 10/11 x64 | The port, the game and the load sampler are Windows-only |
 | A [port that can load DLLs](#the-port-must-load-dlls) | Runs the game and loads ScriptHook |
 | The game's Xbox 1.0.2.1 files | `--game` points to `game_scarlett_master.exe` in that folder |
-| Optional: a reference save (`<title id>/saves`) | Every pass starts from the same state |
 
 ### The port must load DLLs
 
@@ -56,7 +55,7 @@ There are three ways to run VIrage. All take the same options and write the same
 
 ~~~powershell
 .\virage.exe --track virage-reference --executable 'D:\Victory\victory.exe' `
-    --game 'D:\Game\game_scarlett_master.exe' --save 'D:\Saves\7952987A\saves'
+    --game 'D:\Game\game_scarlett_master.exe'
 ~~~
 
 The executables are not signed, so Windows or an antivirus may warn about them.
@@ -71,7 +70,7 @@ else is needed; uv gets Python itself:
 
 ~~~powershell
 uvx virage-bench --track virage-reference --executable 'D:\Victory\victory.exe' `
-    --game 'D:\Game\game_scarlett_master.exe' --save 'D:\Saves\7952987A\saves'
+    --game 'D:\Game\game_scarlett_master.exe'
 ~~~
 
 To compare runs, keep the same version: `uvx virage-bench@<version>`. To install
@@ -121,7 +120,7 @@ cd VIrage
 uv sync --locked
 uv run --locked python prepare_tools.py
 uv run --locked python record.py --track virage-reference --executable 'D:\Victory\victory.exe' `
-    --game 'D:\Game\game_scarlett_master.exe' --save 'D:\Saves\7952987A\saves'
+    --game 'D:\Game\game_scarlett_master.exe'
 ~~~
 
 ## What a run does
@@ -145,9 +144,9 @@ Use VIrage to measure performance reproducibly.
 1. Clone https://github.com/VIrage-bench/VIrage.git and use the same VIrage
    revision throughout. Read AGENTS.md first, then docs/usage.md for setup,
    docs/scenarios.md for tracks, and docs/results.md for interpreting results.
-2. Use the same track for every run. Start with --track virage-reference. Pass the
-   same local reference save with --save. Check that every run.json
-   contains matching save_sha256 and track.sha256 values before comparing.
+2. Use the same track for every run. Start with --track virage-reference. No save is used:
+   every run starts a new game. Check that every run.json contains matching
+   build and track.sha256 values before comparing.
 3. For an A/B comparison, state the single variable under test. Keep the
    machine, resolution, graphics settings, frame-generation settings, and
    warm-up procedure fixed unless that setting is the variable under test.

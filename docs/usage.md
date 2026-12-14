@@ -9,7 +9,7 @@ guide gives for `record.py`:
 
 ~~~powershell
 .\virage.exe --track virage-reference --executable 'D:\Victory\victory.exe' `
-    --game 'D:\Game\game_scarlett_master.exe' --save 'D:\Saves\7952987A\saves'
+    --game 'D:\Game\game_scarlett_master.exe'
 ~~~
 
 Keep the folder together: `virage.exe` uses the `tools` and `tracks` folders next
@@ -47,7 +47,7 @@ Pass the port executable as `--executable` and the main game executable as `--ga
 
 ~~~powershell
 uv run --locked python record.py --track virage-reference --executable 'D:\Victory\victory.exe' `
-    --game 'D:\Game\game_scarlett_master.exe' --save 'D:\Saves\7952987A\saves'
+    --game 'D:\Game\game_scarlett_master.exe'
 ~~~
 
 A track file supplies the route and measurement conditions. `virage-reference`
@@ -64,17 +64,16 @@ launch that still prepares shaders, a slow disk or the wait for the PC to be
 idle make it longer. `record.py` prints the expected duration of the chosen
 track before it starts the game.
 
-Set Victory options through its environment, `--arg=VALUE` or `--victory-arg=VALUE`. Use `--title-arg=VALUE` for title arguments and `--cache` for the derived-data cache. The runner loads `virage_boot.dll` (built by `prepare_tools.py`) before ScriptHook: it keeps the startup screens from being created, in memory, so no key is sent to reach the game. With `--save`, the runner copies and hashes the snapshot and routes Victory to it through `VICTORY_DATA_DIR`; the game loads it on its own. Without it, the runner starts the game directly: an empty data folder of the run's own, the prologue kept from starting, no input at all, and the bench camera shown on the route from the first frame of each pass, the character hidden. The DLL only patches build 1.0.2.1 and leaves any other build untouched. The `--victory` shorthand remains supported.
+Set Victory options through its environment, `--arg=VALUE` or `--victory-arg=VALUE`. Use `--title-arg=VALUE` for title arguments and `--cache` for the derived-data cache. The runner loads `virage_boot.dll` (built by `prepare_tools.py`) before ScriptHook: it keeps the startup screens from being created, in memory, so no key is sent to reach the game. The runner always starts the game directly, with no save: an empty data folder of the run's own (whatever saves the port keeps elsewhere are never seen), the prologue kept from starting, no input at all, and the bench camera shown on the route from the first frame of each pass, the character hidden. The DLL only patches build 1.0.2.1 and leaves any other build untouched. The `--victory` shorthand remains supported.
 
 ### Record with the Kelvaroq engine
 
-`kelvaroq-engine.exe` takes the same command line as Victory. The runner also sets each `VICTORY_*` input under its `KELVAROQ_*` name, so pass the engine as `--executable` directly. Use the save bundled with Kelvaroq. Add `--title-settings` with the player's Kelvaroq data folder. The runner then copies `settings.ini`, `storage/settings` and the profile settings stored with the saves next to the save copy, as Kelvaroq's launcher does. Without them the game stops on the legal notices.
+`kelvaroq-engine.exe` takes the same command line as Victory. The runner also sets each `VICTORY_*` input under its `KELVAROQ_*` name, so pass the engine as `--executable` directly. `--title-settings` with the player's Kelvaroq data folder is optional: the runner then copies `settings.ini`, `storage/settings` and the profile settings into the run's data folder, never the game saves next to them.
 
 ~~~powershell
 uv run --locked python record.py --track virage-reference `
     --executable 'C:\Program Files\Kelvaroq\native\kelvaroq-engine.exe' `
     --game 'D:\Game\game_scarlett_master.exe' `
-    --save 'C:\Program Files\Kelvaroq\native\benchmark\virage\save\7952987A\saves' `
     --title-settings "$env:LOCALAPPDATA\Kelvaroq\data\7952987A"
 ~~~
 
@@ -90,7 +89,7 @@ The runner gives the port the DLLs to load (`virage_boot.dll`, then ScriptHook's
 | `--env-prefix PREFIX` | The prefix of the port's settings, such as `OTHER_` for `OTHER_DATA_DIR`. Repeat it for several. It replaces the two defaults. |
 | `--mods-dir PATH` | The folder whose DLLs the port loads by itself. The runner puts `virage_loader.dll` there for the run, and removes it at the end, whatever the outcome. The loader loads `virage_boot.dll` and ScriptHook from the run's folder. |
 
-With `--mods-dir`, the runner never touches the files already in the folder. It lists them in `run.json` (`launch.mods_dir.present`) and warns that other mods may change the measurement. It refuses to start if a `virage_*` file from an earlier run is still there: delete it with the port closed. A port that calls no function of the DLLs it loads gets the startup patches from a thread of `virage_boot.dll`; if the port loads it after the game showed its first screens, they come too late, and only a run with `--save` works.
+With `--mods-dir`, the runner never touches the files already in the folder. It lists them in `run.json` (`launch.mods_dir.present`) and warns that other mods may change the measurement. It refuses to start if a `virage_*` file from an earlier run is still there: delete it with the port closed. A port that calls no function of the DLLs it loads gets the startup patches from a thread of `virage_boot.dll`; if the port loads it after the game showed its first screens, they come too late, and the run cannot reach the world.
 
 When ScriptHook has written nothing 90 s after launch, the run stops with failure `hook_not_loaded` (code 20): the port did not load it.
 
