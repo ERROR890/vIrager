@@ -46,7 +46,7 @@ if mode == "no_hook":
 # ScriptHook's log, as shvi_core writes it when the port loaded it.
 (run / "shvi").mkdir(exist_ok=True)
 (run / "shvi" / "shvi.log").write_text("ScriptHook VI core\n", encoding="utf-8")
-if os.environ.get("BENCHMARK_BOOT_FALLBACK") == "1":
+if "FAKE_MODS_DIR_CHECK" in os.environ:
     # The mods folder holds the loader while the game runs.
     print("loader present:", os.environ["FAKE_MODS_DIR_CHECK"], flush=True)
     assert Path(os.environ["FAKE_MODS_DIR_CHECK"]).is_file()
