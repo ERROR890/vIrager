@@ -11,7 +11,10 @@
 //! also starts ScriptHook VI from the run's folder, as nothing else loads it then.
 
 mod boot;
+mod hook;
 mod memory;
+mod natives;
+mod tick;
 mod title;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -46,7 +49,16 @@ fn on_title_mapped(title: *const TitleInfo) -> i32 {
         return 0;
     }
     eprintln!("virage: patching from the port's mapped-title call");
-    if boot::install(title.image_base as usize) { 0 } else { 2 }
+    let base = title.image_base as usize;
+    if !boot::install(base) {
+        return 2;
+    }
+    // Research for now: our own tick and native calls (they take script_call before
+    // ScriptHook VI can, so only with VIRAGE_NATIVE_PROBE=1).
+    if std::env::var_os("VIRAGE_NATIVE_PROBE").is_some_and(|v| v == "1") {
+        tick::install(base);
+    }
+    0
 }
 
 #[unsafe(no_mangle)]
