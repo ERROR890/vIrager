@@ -57,17 +57,18 @@ def launch(tmp_path, monkeypatch, write_track):
     real_popen = subprocess.Popen
     games = []
     environments = []
+    commands = []
 
     def popen(command, **options):
-        assert command[0] == port
+        commands.append(command)
         environments.append(options.get("env") or {})
         games.append(real_popen([sys.executable, FAKE_PORT, *command[1:]], **options))
         return games[-1]
 
-    def start(mode, *extra):
+    def start(mode, *extra, executable=None):
         monkeypatch.setenv("FAKE_PORT_MODE", mode)
         arguments = {
-            "--executable": port,
+            "--executable": executable or port,
             "--game": files["game/game.exe"],
             "--tools": tmp_path / "tools",
             "--runs": tmp_path / "runs",
@@ -81,6 +82,7 @@ def launch(tmp_path, monkeypatch, write_track):
         return code, json.loads(report.read_text(encoding="utf-8"))
 
     start.environments = environments
+    start.commands = commands
     monkeypatch.setattr(record, "LoadMonitor", FakeMonitor)
     monkeypatch.setattr(record.subprocess, "Popen", popen)
     return start
@@ -289,3 +291,37 @@ def test_failed_injection_is_hook_not_loaded(launch, monkeypatch):
     monkeypatch.setattr("virage.record.inject", refuse)
     code, report = launch("complete")
     assert report["failure"]["code"] == "hook_not_loaded"
+
+
+# MiniXS support comes from Androtim's pull request #22.
+def test_minixs_takes_larp_settings_and_the_run_command(launch, tmp_path, monkeypatch):
+    minixs = (tmp_path / "port/MiniXS.exe").resolve()
+    minixs.write_text("exe", encoding="utf-8")
+    monkeypatch.setenv("LARP_INPUT_SCRIPT", "leftover.txt")
+    code, report = launch("complete", executable=minixs)
+    assert code == 0, report.get("reason")
+    [command] = launch.commands
+    [environment] = launch.environments
+    assert command[:4] == [minixs, "run", (tmp_path / "game/game.exe").resolve(), "--execute"]
+    assert report["launch"]["subcommand"] == "run"
+    assert report["launch"]["env_prefix"] == ["LARP_", "VICTORY_"]
+    assert environment["LARP_DATA_DIR"] == environment["VICTORY_DATA_DIR"]
+    assert (environment["LARP_CONTROLS"], environment["LARP_KEYS"]) == ("keyboard", "")
+    assert "LARP_INPUT_SCRIPT" not in environment
+
+
+def test_minixs_play_command_and_its_log(launch, tmp_path, monkeypatch):
+    minixs = (tmp_path / "port/MiniXS.exe").resolve()
+    minixs.write_text("exe", encoding="utf-8")
+    external_log = tmp_path / "logs/minixs-play.log"
+    monkeypatch.setenv("FAKE_PORT_LOG_FILE", str(external_log))
+    code, report = launch(
+        "complete", "--arg=--res", "--arg=1080p", "--title-arg=-x", executable=minixs
+    )
+    assert code == 0, report.get("reason")
+    [command] = launch.commands
+    game = (tmp_path / "game/game.exe").resolve()
+    assert command == [minixs, "play", game, "--res", "1080p", "--", "-x"]
+    assert report["launch"]["port_log"] == external_log.name
+    run = Path(launch.environments[0]["BENCHMARK_RUN_DIR"])
+    assert (run / external_log.name).is_file()

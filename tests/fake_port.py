@@ -58,6 +58,11 @@ if mode == "silent":
 if mode == "save_failed":
     print("xgamesave: game save dir=C:/save: access denied", flush=True)
     wait_to_be_stopped()
+if secondary := os.environ.get("FAKE_PORT_LOG_FILE"):
+    secondary_path = Path(secondary)
+    secondary_path.parent.mkdir(parents=True, exist_ok=True)
+    secondary_path.write_text("MiniXS play log\n", encoding="utf-8")
+    print(f"MiniXS | Log: {secondary_path}", flush=True)
 
 now = time.perf_counter_ns()
 event("anchor", "player", now)

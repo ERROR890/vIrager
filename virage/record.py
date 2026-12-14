@@ -59,6 +59,63 @@ PORT_SETTINGS = ("GAME_DIR", "DATA_DIR", "CACHE_DIR", "KEYS", "KEYS_FILE")
 # take --load-dlls-env, --env-prefix or --mods-dir (docs/usage.md, "Other ports").
 DEFAULT_LOAD_DLLS_ENV = ("VICTORY_LOAD_DLLS", "KELVAROQ_LOAD_DLLS")
 DEFAULT_ENV_PREFIXES = ("VICTORY_", "KELVAROQ_")
+# MiniXS (larp) reads LARP_* settings and also has a `play` subcommand. Detection and the
+# `play` command line come from Androtim's pull request #22.
+LARP_LOAD_DLLS_ENV = ("LARP_LOAD_DLLS", "VICTORY_LOAD_DLLS")
+LARP_ENV_PREFIXES = ("LARP_", "VICTORY_")
+LARP_PLAY_FLAGS = frozenset(
+    {
+        "--res",
+        "--dlss",
+        "--framegen",
+        "--framegen-ready",
+        "--fg-type",
+        "--fps",
+        "--series-s",
+        "--preload",
+        "--set",
+    }
+)
+
+
+def is_larp_port(executable):
+    """True for `MiniXS.exe` / `larp.exe` and versioned variants."""
+    stem = executable.stem.lower()
+    return stem in {"larp", "minixs"} or stem.startswith(("larp-", "larp_", "minixs-", "minixs_"))
+
+
+def build_port_command(executable, game_exe, target_args, title_args):
+    """Return `(subcommand, argv)` to start the port.
+
+    MiniXS takes `play <game>` when `--arg=play` comes first or a play-only flag
+    such as `--res` is given; every other port takes `run <game> --execute`.
+    """
+    args = list(target_args)
+    if is_larp_port(executable) and (
+        (args and args[0] == "play") or any(a.split("=", 1)[0] in LARP_PLAY_FLAGS for a in args)
+    ):
+        if args and args[0] == "play":
+            args = args[1:]
+        subcommand, command = "play", [executable, "play", game_exe, *args]
+    else:
+        subcommand, command = "run", [executable, "run", game_exe, "--execute", *args]
+    if title_args:
+        command += ["--", *title_args]
+    return subcommand, command
+
+
+def port_log_path(victory_log):
+    """Return the separate log `MiniXS.exe play` names on its console (`| Log: <path>`)."""
+    try:
+        text = victory_log.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    for line in text.splitlines():
+        if match := re.search(r"(?:^|\|\s*)Log:\s+(.+\.log)\s*$", line.strip()):
+            return Path(match.group(1).strip())
+    return None
+
+
 # virage.dll writes virage-loaded.txt in the run as soon as it loads: without it after this
 # long, neither the runner nor the port loaded it.
 HOOK_TIMEOUT_SECONDS = 90
@@ -806,8 +863,12 @@ def record(args, passes):
     title_settings = args.title_settings.resolve(strict=True) if args.title_settings else None
     if title_settings and not title_settings_files(title_settings):
         raise ValueError(f"--title-settings: no game or profile settings in {title_settings}")
-    load_dlls_env = args.load_dlls_env or list(DEFAULT_LOAD_DLLS_ENV)
-    env_prefixes = args.env_prefix or list(DEFAULT_ENV_PREFIXES)
+    larp_port = is_larp_port(executable)
+    load_dlls_env = args.load_dlls_env or list(
+        LARP_LOAD_DLLS_ENV if larp_port else DEFAULT_LOAD_DLLS_ENV
+    )
+    env_prefixes = args.env_prefix or list(LARP_ENV_PREFIXES if larp_port else DEFAULT_ENV_PREFIXES)
+    subcommand, command = build_port_command(executable, game_exe, args.target_arg, args.title_arg)
     mods_dir = args.mods_dir.resolve(strict=True) if args.mods_dir else None
     if mods_dir and not mods_dir.is_dir():
         raise ValueError(f"--mods-dir: not a folder: {mods_dir}")
@@ -862,7 +923,9 @@ def record(args, passes):
     if args.wpr:
         report["diagnostic"] = True
         report["wpr"] = {"status": "pending"}
-    report["launch"].update(load_dlls_env=load_dlls_env, env_prefix=env_prefixes)
+    report["launch"].update(
+        load_dlls_env=load_dlls_env, env_prefix=env_prefixes, subcommand=subcommand
+    )
     save_report(report_path, report)
     game = monitor = None
     added = []
@@ -922,8 +985,17 @@ def record(args, passes):
         for setting in ("VICTORY_KEYS_FROM", "VICTORY_INPUT_REPLAY"):
             environment.pop(setting, None)
         (run / "flight-input.txt").touch()
-        for prefix in ("VICTORY", "KELVAROQ"):
+        for prefix in ("VICTORY", "KELVAROQ", "LARP"):
             environment.pop(f"{prefix}_KEYS_FILE", None)
+        if larp_port or "LARP_" in env_prefixes:
+            environment.update(LARP_CONTROLS="keyboard", LARP_KEYS="")
+            for setting in (
+                "LARP_KEYS_FROM",
+                "LARP_INPUT_REPLAY",
+                "LARP_INPUT_SCRIPT",
+                "LARP_PRELOAD",
+            ):
+                environment.pop(setting, None)
         if any(settings.camera_nudge_s for settings in passes):
             report["scenario"]["camera_nudge_s"] = min(
                 settings.camera_nudge_s for settings in passes if settings.camera_nudge_s
@@ -983,9 +1055,6 @@ def record(args, passes):
                     ) from error
                 wpr_instance = instance
                 report["wpr"]["status"] = "recording"
-            command = [executable, "run", game_exe, "--execute", *args.target_arg]
-            if args.title_arg:
-                command += ["--", *args.title_arg]
             game = subprocess.Popen(
                 command, env=environment, cwd=run, stdout=game_log, stderr=subprocess.STDOUT
             )
@@ -1091,6 +1160,13 @@ def record(args, passes):
                     reason=f"Cannot read frame data: {error}",
                     failure={"code": "frame_data"},
                 )
+        port_log = port_log_path(run / "victory.log")
+        if port_log and port_log.is_file() and port_log.resolve().parent != run.resolve():
+            try:
+                shutil.copy2(port_log, run / port_log.name)
+                report["launch"]["port_log"] = port_log.name
+            except OSError as error:
+                report.setdefault("cleanup_errors", []).append(f"Cannot copy {port_log}: {error}")
         report["finished_utc"] = datetime.now(UTC).isoformat()
         save_report(report_path, report)
     print(f"{report['status']}: {report_path}")
