@@ -20,7 +20,7 @@ from itertools import pairwise
 from pathlib import Path
 from uuid import uuid4
 
-from virage.inject import inject
+from virage.inject import inject, pe_identity, title_code_running
 from virage.track_config import camera_path_csv, read_track
 
 # True in virage.exe, the runner packaged with its own Python.
@@ -657,6 +657,34 @@ def wait_for_scenario(game, run, args, passes, monitor, report):
     )
 
 
+def inject_when_needed(game, run, dll, game_exe):
+    """Loads virage.dll into the port unless the port loads it itself; returns how it got in.
+
+    A port that loads it from its DLL list calls it once the title is mapped and before the
+    title's code runs (virage-loaded.txt appears). So the runner waits for one of the two:
+    that call, or a thread running the title's code, and only injects in the second case.
+    Injecting earlier, before the port set the title up, crashed the game deep in a full
+    bench (a stack overflow in the fast drive), while the port's own load did not.
+    """
+    with game_exe.open("rb") as file:
+        identity = pe_identity(file.read(0x1000))
+    marker = run / "virage-loaded.txt"
+    deadline = time.monotonic() + HOOK_TIMEOUT_SECONDS
+    while time.monotonic() < deadline and game.poll() is None:
+        if marker.exists():
+            return "port"
+        if title_code_running(game.pid, identity):
+            if marker.exists():
+                return "port"
+            try:
+                inject(game.pid, str(dll))
+            except OSError as error:
+                raise RunFailure("hook_not_loaded", str(error)) from error
+            return "injected"
+        time.sleep(0.02)
+    return "not needed" if marker.exists() else "none"
+
+
 def wait_for_scout(game, run):
     """The route scout: the game stays open until the player closes it."""
     print(
@@ -1059,10 +1087,7 @@ def record(args, passes):
                 command, env=environment, cwd=run, stdout=game_log, stderr=subprocess.STDOUT
             )
             if inject_dll:
-                try:
-                    inject(game.pid, str(run_dll))
-                except OSError as error:
-                    raise RunFailure("hook_not_loaded", str(error)) from error
+                report["launch"]["inject"] = inject_when_needed(game, run, run_dll, game_exe)
             if args.scout:
                 wait_for_scout(game, run)
                 report["status"] = "complete"
