@@ -16,8 +16,8 @@ screen. `victory.log` in the run directory contains a line such as:
 WARN victory_hle::modules::xgamesave: game save dir=...\runs\<run>\data\7952987A\saves\...\Player~333dc56ddffd8ea0 e=Access is denied. (os error 5)
 ~~~
 
-**Cause.** The game autosaves several times during a run, into the copy of
-the reference save that each run gets under `runs\<run>\data\`. The port
+**Cause.** The game autosaves several times during a run, into the empty
+data folder that each run gets under `runs\<run>\data\`. The port
 writes each new save version into a `v<N>.new` folder, then renames it to
 `v<N>` in one step, so that a save is never half written. Windows refuses to
 rename a folder while another program has one of its files open. Programs
