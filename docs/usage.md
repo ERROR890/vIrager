@@ -79,19 +79,23 @@ uv run --locked python record.py --track virage-reference `
 
 Kelvaroq's own launcher stops a run after about 30 s without a new event. That cuts the 172-second fast drive short, so run a complete `virage-reference` capture through `record.py`.
 
+### ScriptHook or virage.dll
+
+Since 0.6, `virage.dll` flies the route and captures the frames itself: ScriptHook VI and the C++ plugins are not loaded. `--scripthook` (or `VIRAGE_FLIGHT=0`) keeps the former way, for setups built around it. Both write the same `scenario.jsonl` and `presents.csv`; `run.json` says which one ran (`launch.rust_flight`). Only camera passes fly with `virage.dll`: stationary and input passes need `--scripthook`.
+
 ### Other ports
 
-The runner gives the port the DLLs to load (`virage.dll`, then ScriptHook's `shvi_core.dll`) in `VICTORY_LOAD_DLLS` and `KELVAROQ_LOAD_DLLS`, and its data, cache and key settings under the `VICTORY_` and `KELVAROQ_` prefixes. For another port, set what it reads:
+The runner gives the port the DLL to load (`virage.dll`; with `--scripthook`, `virage.dll` then ScriptHook's `shvi_core.dll`) in `VICTORY_LOAD_DLLS` and `KELVAROQ_LOAD_DLLS`, and its data, cache and key settings under the `VICTORY_` and `KELVAROQ_` prefixes. For another port, set what it reads:
 
 | Option | Use |
 | --- | --- |
 | `--load-dlls-env NAME` | The variable the port reads its DLL list from. Repeat it for several. It replaces the two defaults. |
 | `--env-prefix PREFIX` | The prefix of the port's settings, such as `OTHER_` for `OTHER_DATA_DIR`. Repeat it for several. It replaces the two defaults. |
-| `--mods-dir PATH` | The folder whose DLLs the port loads by itself. The runner puts `virage.dll` there for the run, and removes it at the end, whatever the outcome. There, `virage.dll` patches the game from its own thread and starts ScriptHook from the run's folder. |
+| `--mods-dir PATH` | The folder whose DLLs the port loads by itself. The runner puts `virage.dll` there for the run, and removes it at the end, whatever the outcome. There, `virage.dll` patches the game from its own thread (and, with `--scripthook`, starts ScriptHook from the run's folder). |
 
 With `--mods-dir`, the runner never touches the files already in the folder. It lists them in `run.json` (`launch.mods_dir.present`) and warns that other mods may change the measurement. It refuses to start if a `virage*.dll` file from an earlier run is still there: delete it with the port closed. A port that calls no function of the DLLs it loads gets the startup patches from a thread of `virage.dll`; if the port loads it after the game showed its first screens, they come too late, and the run cannot reach the world.
 
-When ScriptHook has written nothing 90 s after launch, the run stops with failure `hook_not_loaded` (code 20): the port did not load it.
+When `virage.dll` (or, with `--scripthook`, ScriptHook) has written nothing 90 s after launch, the run stops with failure `hook_not_loaded` (code 20): the port did not load it.
 
 ~~~powershell
 uv run --locked python record.py --track virage-reference `

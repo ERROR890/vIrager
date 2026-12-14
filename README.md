@@ -19,8 +19,9 @@
 
 ### The port must load DLLs
 
-VIrage drives the camera from inside the game, through ScriptHook VI. The port
-has to bring that DLL into the game's process, so **not every port works**:
+VIrage drives the camera from inside the game, through its own `virage.dll`
+(or ScriptHook VI with `--scripthook`). The port has to bring that DLL into the
+game's process, so **not every port works**:
 
 - The port must support `VICTORY_LOAD_DLLS`: an environment variable that lists
   DLLs to load once the game is mapped in memory, before its code runs. The port
