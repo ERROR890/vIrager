@@ -130,9 +130,9 @@ uv run --locked python record.py --track virage-reference --executable 'D:\Victo
 
 The VIrage reference flies over six zones in one game launch, each
 starting at noon and ending at 22:00: four zones of about 300 m at 5 m/s, a
-walk through Jason's house, then 8.6 km of road at 180 km/h. Each zone
-starts with a teleport, so any save that loads into the open world works; use
-the same save for every run you compare. A full run takes about 11 minutes,
+walk through Jason's house, then 8.6 km of road at 180 km/h. No save is
+needed: `virage.dll` skips the startup screens and the prologue in memory, and
+every run starts a new game. A full run takes about 11 minutes,
 about 7½ of them measured. Results go in `runs/`. See the [installation guide](docs/usage.md)
 for launch options and the [scenario guide](docs/scenarios.md)
 for track options.
@@ -168,3 +168,5 @@ Use VIrage to measure performance reproducibly.
 - [Read and compare runs](docs/results.md)
 - [Develop](docs/development.md)
 - [Troubleshooting](docs/troubleshooting.md)
+- [Failure codes](docs/failures.md)
+- [Credits](CREDITS.md)

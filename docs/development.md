@@ -6,9 +6,11 @@
 | [sample-load.ps1](../sample-load.ps1) | Windows CPU and GPU load sampling |
 | [virage/track_config.py](../virage/track_config.py) | Read and validate tracks |
 | [record.py](../record.py) | Run `virage` from a checkout |
-| [prepare_tools.py](../prepare_tools.py) | Fetch, verify and build the pinned ScriptHook VI revision |
+| [prepare_tools.py](../prepare_tools.py) | Build `virage.dll`; fetch, verify and build the pinned ScriptHook VI revision |
 | [tracks/](../tracks/) | Built-in routes, timing and starting conditions |
-| [plugins/](../plugins/) | C++ scenarios and shared functions |
+| [virage/inject.py](../virage/inject.py) | `--inject`: load `virage.dll` into a running port |
+| [crates/virage/](../crates/virage/) | `virage.dll` (Rust): boot patches, script tick, flight, frame capture, counters |
+| [plugins/](../plugins/) | C++ flyover and `route_scout`, for `--scripthook` and route recording |
 | [present-probe.inc](../present-probe.inc) | Capture DXGI presentation calls |
 | [package.py](../package.py) | Build the release files: zip, wheel and sources |
 | [hatch_build.py](../hatch_build.py) | Put the built tools in the wheel |
@@ -55,7 +57,19 @@ uv run --locked ruff check --fix
 uv run --locked ruff format
 ~~~
 
-After changing a plugin or probe, use `uv run --locked python prepare_tools.py` to rebuild without launching the game, then `uv run --locked python tests/check_tools.py` to check that every binary loads and needs no Visual C++ runtime. See [build prerequisites](usage.md#install-from-a-checkout).
+`crates/virage/src`, one module per job:
+
+| Module | Job |
+| --- | --- |
+| `lib.rs` | Entry points (`victory_on_title_mapped`, `kelvaroq_on_title_mapped`, the load-time thread) |
+| `title.rs`, `memory.rs`, `hook.rs` | Find the game in memory, check and write bytes, hook a function |
+| `boot.rs` | The startup patches: screens, saves, prologue, fade-outs, HUD |
+| `tick.rs`, `script.rs` | Run our code on the game's script thread, as a fiber that can wait |
+| `natives.rs` | Call the game's script functions (addresses from ScriptHook VI's table) |
+| `flight.rs` | The camera flight of each pass, `scenario.jsonl`, `p<pass>-flight-camera.csv` |
+| `present.rs`, `stats.rs` | `presents.csv`, `metrics/virage.jsonl` |
+
+Run `cargo test` and `cargo clippy --release` for the Rust side. After changing the DLL, a plugin or the probe, use `uv run --locked python prepare_tools.py` to rebuild without launching the game, then `uv run --locked python tests/check_tools.py` to check that every binary loads and needs no Visual C++ runtime. See [build prerequisites](usage.md#install-from-a-checkout).
 
 For collection changes, check the raw format, timestamps and whether partial data remains readable after an interruption. Changes to the in-game measurement path require a reference run under the [project constitution](../.specify/memory/constitution.md). [Spec Kit](https://github.com/github/spec-kit) manages project specifications.
 

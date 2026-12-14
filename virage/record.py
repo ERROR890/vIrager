@@ -1113,7 +1113,7 @@ def main():
         "--victory",
         type=Path,
         required=True,
-        help="Port executable with hosted ScriptHook support",
+        help="Port executable that runs the game (Victory, the Kelvaroq engine or another)",
     )
     parser.add_argument(
         "--game",
@@ -1127,8 +1127,15 @@ def main():
         help="A title data folder (<data>/<title id>) whose game and profile settings "
         "(settings.ini, storage/settings, profile settings) the run starts with; no save is taken",
     )
-    parser.add_argument("--tools", type=Path, default=DEFAULT_TOOLS)
-    parser.add_argument("--runs", type=Path, default=Path("runs"))
+    parser.add_argument(
+        "--tools",
+        type=Path,
+        default=DEFAULT_TOOLS,
+        help="Folder of the built tools (prepare_tools.py)",
+    )
+    parser.add_argument(
+        "--runs", type=Path, default=Path("runs"), help="Folder the run folders go in"
+    )
     parser.add_argument("--cache", type=Path, help="Override Victory's derived data directory")
     parser.add_argument(
         "--arg",
@@ -1173,10 +1180,30 @@ def main():
         action="store_true",
         help="Fly with ScriptHook VI and the C++ plugins, as before 0.6, instead of virage.dll",
     )
-    parser.add_argument("--startup-timeout", type=int, default=300)
-    parser.add_argument("--idle-timeout", type=int, default=30)
-    parser.add_argument("--max-background-cpu", type=float, default=15)
-    parser.add_argument("--max-background-gpu", type=float, default=20)
+    parser.add_argument(
+        "--startup-timeout",
+        type=int,
+        default=300,
+        help="Seconds the game may take to reach the first flight event",
+    )
+    parser.add_argument(
+        "--idle-timeout",
+        type=int,
+        default=30,
+        help="Seconds to wait for the PC to be idle before launching",
+    )
+    parser.add_argument(
+        "--max-background-cpu",
+        type=float,
+        default=15,
+        help="Highest total CPU %% from other programs before and during the run",
+    )
+    parser.add_argument(
+        "--max-background-gpu",
+        type=float,
+        default=20,
+        help="Highest busiest-GPU-engine %% from other programs before and during the run",
+    )
     args = parser.parse_args()
     if args.inject and args.mods_dir:
         parser.error("--inject and --mods-dir both load virage.dll: use one")

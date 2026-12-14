@@ -154,7 +154,7 @@ def prepare(root, cmake, sources_output=None):
     root.mkdir(parents=True, exist_ok=True)
     build_virage(root)
     probe = (ROOT / "present-probe.inc").read_text(encoding="utf-8")
-    scenarios = ("benchmark_lighting", "benchmark_flyover", "benchmark_aircraft", "route_scout")
+    scenarios = ("benchmark_flyover", "route_scout")
     sources = {
         name: (ROOT / "plugins" / name).with_suffix(".cpp").read_text(encoding="utf-8")
         for name in scenarios

@@ -70,13 +70,9 @@ fn activate(base: usize) -> bool {
     if !boot::install(base) {
         return false;
     }
-    // Our own tick: the flyover without ScriptHook (VIRAGE_FLIGHT=1), or the research probe.
+    // Our own tick, for the flyover without ScriptHook (VIRAGE_FLIGHT=1).
     // Both take script_call, which ScriptHook VI hooks too: the runner loads one or the other.
-    let flight = flight_mode();
-    if (flight || std::env::var_os("VIRAGE_NATIVE_PROBE").is_some_and(|v| v == "1"))
-        && tick::install(base)
-        && flight
-    {
+    if flight_mode() && tick::install(base) {
         script::start(base, flight::run);
         // Frames and process counters: ScriptHook VI's probe is not loaded in this mode.
         std::thread::spawn(present::install);
