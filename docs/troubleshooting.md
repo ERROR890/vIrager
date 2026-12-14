@@ -7,69 +7,31 @@ codes and `failure.code` values are listed in [Failure codes](failures.md).
 ## "Victory could not write a game save"
 
 **What you see.** The run stops with
-`Victory could not write a game save; the game's save-failed screen blocks the run`.
-If you watch the game, it shows **Sauvegarde automatique impossible**
-(*Autosave failed*) with *Retry* and *Got it* buttons, and stays on that
-screen. `victory.log` in the run directory contains a line such as:
+`Victory could not write a game save; the game's save-failed screen blocks the run`,
+and the game shows **Sauvegarde automatique impossible** (*Autosave failed*).
 
-~~~text
-WARN victory_hle::modules::xgamesave: game save dir=...\runs\<run>\data\7952987A\saves\...\Player~333dc56ddffd8ea0 e=Access is denied. (os error 5)
-~~~
+**Since 0.7 this should not happen.** `virage.dll` makes every save the game
+asks for complete at once without writing anything (`victory.log` shows
+`save writes ... disabled`), so the port never writes a save during a run and
+needs no fix for it. If you still see this screen, check that `victory.log`
+has that line: the DLL changes nothing on another build than 1.0.2.1.
 
-**Cause.** The game autosaves several times during a run, into the empty
-data folder that each run gets under `runs\<run>\data\`. The port
-writes each new save version into a `v<N>.new` folder, then renames it to
-`v<N>` in one step, so that a save is never half written. Windows refuses to
-rename a folder while another program has one of its files open. Programs
-that watch a folder — an editor or IDE open on the repository, an indexer,
-a sync client — open new files for a few milliseconds right after they are
-written. When the rename lands in that window, it fails with *Access is
-denied*. The upstream port tries the rename only once, so the game shows its
-save-failed screen, which waits for a button, covers the scene and stops
-the scripted flight. The runner then stops the run instead of measuring that
-screen.
-
-We measured it by replaying the port's save sequence (write, hard link,
-rename, delete) 3,000 times in different folders on the same machine, with
-an editor open on the repository:
-
-| Folder | Failed renames / 3,000 |
-| --- | --- |
-| A folder of the repository that Git tracks | 4 |
-| `runs\` (Git-ignored, excluded from Microsoft Defender) | 1 |
-| `local\` (Git-ignored) | 1 |
-| A folder next to the repository | 0 |
-| The temporary folder | 0 |
-
-It only happens inside the folder that tools are watching, Defender
-exclusion or not, and a second try a few milliseconds later always worked.
-During a run, the run folder changes constantly (frame timestamps, logs,
-video), which keeps watchers busy right next to the saves; a 10-minute
-session failed every time.
-
-**Fix: use our fork of the port.** VIrage runs on a fork of the port. In
-that fork, `crates/victory-hle/src/modules/xgamesave.rs` retries the rename
-(and the rename that deletes a save) every 10 ms for up to 2 seconds while
-Windows answers *access denied* or *sharing violation*, and logs
-`game save rename retried` when it had to wait. A refusal that lasts longer
-still fails, as before. The upstream port does not have this change yet:
-build the port from our fork, or apply the same change, before recording.
-
-If you cannot use a fixed port, keep the runs folder out of anything that
-watches files: close the editor that has the repository open, or pass
-`--runs` a folder outside the repository and outside synced folders
-(OneDrive, Dropbox). Excluding the folder from Microsoft Defender does not
-help: Defender was not the cause.
+**Before 0.7**, the game autosaved into the run's data folder. Ports write a
+save to a `v<N>.new` folder and rename it, and Windows refuses the rename while
+another program (an editor open on the repository, an indexer, a sync client)
+has one of its files open. With an older VIrage, pass `--runs` a folder outside
+the repository and outside synced folders.
 
 ## The game stays on its title screen
 
-`record.py` sends no key: `virage.dll`, loaded before ScriptHook, keeps the
-startup screens from being created, with or without a save. Check that
-`victory.log` shows `virage: startup screens, script fade-outs, saves and HUD disabled`.
-The DLL changes nothing on another build than 1.0.2.1: the game then stays on its
-first screen. The port must load the DLLs given in `VICTORY_LOAD_DLLS` (or
-`KELVAROQ_LOAD_DLLS`) and call their `victory_on_title_mapped` or
-`kelvaroq_on_title_mapped`.
+`record.py` sends no key: `virage.dll` keeps the startup screens from being
+created. Check that `victory.log` shows `virage: startup screens, script
+fade-outs, saves, save writes and HUD disabled`. The DLL changes nothing on another build
+than 1.0.2.1: the game then stays on its first screen. It must also be in the
+game before its first screen: the runner loads it right after starting the
+port, and a port that reads a DLL list (`VICTORY_LOAD_DLLS`, `KELVAROQ_LOAD_DLLS`
+or `--load-dlls-env`) loads it even earlier. With a very fast port and
+`--no-inject`, give the port the DLL list.
 
 ## The game stops presenting frames ("No frames presented for 12 s")
 

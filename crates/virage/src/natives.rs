@@ -258,6 +258,72 @@ pub mod population {
     }
 }
 
+/// For the route scout (`scout`).
+pub mod scout {
+    use super::*;
+    pub fn height_above_ground(entity: Entity) -> f32 {
+        float(call(0x3C09FB0, &mut args![entity.0, [0]])[0])
+    }
+    pub fn set_heading(entity: Entity, heading: f32) {
+        call(0x3C13B80, &mut args![entity.0, [f(heading)]]);
+    }
+    pub fn set_collision(entity: Entity, collision: bool, physics: bool) {
+        call(
+            0x3C134D0,
+            &mut args![entity.0, [b(collision), b(physics), 1]],
+        );
+    }
+    pub fn set_velocity(entity: Entity, velocity: Vec3) {
+        call(0x3C14F10, &mut args![entity.0, velocity.cells()]);
+    }
+    pub fn set_entity_gravity(entity: Entity, gravity: bool) {
+        call(0x3C13B20, &mut args![entity.0, [b(gravity)]]);
+    }
+    pub fn set_ped_gravity(ped: Entity, gravity: bool) {
+        call(0x4BD8F40, &mut args![ped.0, [b(gravity)]]);
+    }
+    pub fn is_in_any_vehicle(ped: Entity) -> bool {
+        call(0x4BF5E90, &mut args![ped.0, [0, 0, 0]])[0] as u8 != 0
+    }
+    /// SET_CONTROL_VALUE_NEXT_FRAME(control, input, value).
+    pub fn set_control_value(control: i32, input: u32, value: f32) {
+        call(0x4BD5E70, &mut [i(control), input as u64, f(value)]);
+    }
+    pub fn vehicle_ped_is_using(ped: Entity) -> Entity {
+        let r = call(0x4BF5050, &mut args![ped.0, [0]]);
+        Entity([r[0], r[1]])
+    }
+    pub fn drive_wander(ped: Entity, vehicle: Entity, speed: f32, style: u32) {
+        call(
+            0x44C9430,
+            &mut args![ped.0, vehicle.0, [f(speed), style as u64, 0]],
+        );
+    }
+    pub fn drive_to_coord(ped: Entity, vehicle: Entity, to: Vec3, speed: f32, style: u32) {
+        call(
+            0x44C9120,
+            &mut args![
+                ped.0,
+                vehicle.0,
+                to.cells(),
+                [f(speed), 1, 0, style as u64, f(20.0), f(-1.0)]
+            ],
+        );
+    }
+    pub fn set_cruise_speed(ped: Entity, speed: f32) {
+        call(0x44C2D50, &mut args![ped.0, [f(speed)]]);
+    }
+    pub fn clear_tasks(ped: Entity) {
+        call(0x44BD630, &mut args![ped.0, [0, 0]]);
+    }
+    pub fn is_waypoint_active() -> bool {
+        call(0x44C0DE0, &mut [])[0] as u8 != 0
+    }
+    pub fn waypoint_coords() -> Vec3 {
+        Vec3::from_cells(&call(0x44BE440, &mut []))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

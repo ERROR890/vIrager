@@ -54,8 +54,7 @@ def check_runner(work, virage, tools):
     errors = (run / "load.stderr.log").read_text(encoding="utf-8", errors="replace")
     assert code == 0, f"exit code {code}: {report.get('reason')}\n{errors}"
     assert report["status"] == "complete"
-    revision = (tools / "shvi/revision.txt").read_text(encoding="utf-8").split()
-    assert [report["build"]["hook_revision"], report["build"]["hook_patch"]] == revision
+    assert report["build"]["virage_dll_sha256"] == digest(tools / "virage.dll")
     log = (run / "victory.log").read_text(encoding="utf-8")
     assert "inherited: '' []" in log, f"the game inherits PyInstaller settings: {log}"
 
@@ -101,10 +100,8 @@ def main(dist):
         check_runner(
             Path(temporary) / "wheel", environment / "Scripts/virage.exe", package / "tools"
         )
-        assert digest(package / "tools/shvi/shvi_core.dll") == digest(
-            app / "tools/shvi/shvi_core.dll"
-        )
-        assert (package / "licenses/ScriptHook-VI.txt").is_file()
+        assert digest(package / "tools/virage.dll") == digest(app / "tools/virage.dll")
+        assert (package / "licenses/windows-sys.txt").is_file()
     print(f"{archive.name}, {wheel.name}: OK")
 
 

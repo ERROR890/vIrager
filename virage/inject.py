@@ -105,3 +105,116 @@ def inject(pid: int, dll: str, timeout_ms: int = 10_000) -> None:
             kernel32.VirtualFreeEx(process, remote, 0, MEM_RELEASE)
     finally:
         kernel32.CloseHandle(process)
+
+
+def pe_identity(data: bytes):
+    """(TimeDateStamp, SizeOfImage) of a PE header, or None."""
+    if len(data) < 0x40:
+        return None
+    pe = int.from_bytes(data[0x3C:0x40], "little")
+    if data[pe : pe + 4] != b"PE\0\0" or len(data) < pe + 0x18 + 0x3C:
+        return None
+    stamp = int.from_bytes(data[pe + 8 : pe + 12], "little")
+    size = int.from_bytes(data[pe + 0x18 + 0x38 : pe + 0x18 + 0x3C], "little")
+    return stamp, size
+
+
+class _ThreadEntry(ctypes.Structure):
+    _fields_ = [
+        ("dwSize", wintypes.DWORD),
+        ("cntUsage", wintypes.DWORD),
+        ("th32ThreadID", wintypes.DWORD),
+        ("th32OwnerProcessID", wintypes.DWORD),
+        ("tpBasePri", ctypes.c_long),
+        ("tpDeltaPri", ctypes.c_long),
+        ("dwFlags", wintypes.DWORD),
+    ]
+
+
+class _Region(ctypes.Structure):
+    _fields_ = [
+        ("BaseAddress", ctypes.c_void_p),
+        ("AllocationBase", ctypes.c_void_p),
+        ("AllocationProtect", wintypes.DWORD),
+        ("PartitionId", wintypes.WORD),
+        ("RegionSize", ctypes.c_size_t),
+        ("State", wintypes.DWORD),
+        ("Protect", wintypes.DWORD),
+        ("Type", wintypes.DWORD),
+    ]
+
+
+def title_code_running(pid: int, identity) -> bool:
+    """True once a thread of `pid` starts inside the title's image (its PE identity).
+
+    A port that loads virage.dll from its DLL list and calls victory_on_title_mapped does
+    so before the title's code runs, so this is when the runner knows the port will not.
+    """
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    ntdll = ctypes.WinDLL("ntdll")
+    kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    kernel32.OpenThread.restype = wintypes.HANDLE
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.VirtualQueryEx.argtypes = (
+        wintypes.HANDLE,
+        ctypes.c_void_p,
+        ctypes.POINTER(_Region),
+        ctypes.c_size_t,
+    )
+    kernel32.ReadProcessMemory.argtypes = (
+        wintypes.HANDLE,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        ctypes.c_size_t,
+        ctypes.POINTER(ctypes.c_size_t),
+    )
+    kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    ntdll.NtQueryInformationThread.argtypes = (
+        wintypes.HANDLE,
+        ctypes.c_int,
+        ctypes.c_void_p,
+        wintypes.ULONG,
+        ctypes.c_void_p,
+    )
+    process = kernel32.OpenProcess(0x0400 | 0x0010, False, pid)  # query, VM read
+    if not process:
+        return False
+    snapshot = kernel32.CreateToolhelp32Snapshot(0x4, 0)  # TH32CS_SNAPTHREAD
+    seen = set()
+    try:
+        entry = _ThreadEntry(dwSize=ctypes.sizeof(_ThreadEntry))
+        more = kernel32.Thread32First(snapshot, ctypes.byref(entry))
+        while more:
+            if entry.th32OwnerProcessID == pid:
+                thread = kernel32.OpenThread(0x0040, False, entry.th32ThreadID)
+                if thread:
+                    start = ctypes.c_void_p()
+                    status = ntdll.NtQueryInformationThread(
+                        thread, 9, ctypes.byref(start), ctypes.sizeof(start), None
+                    )
+                    kernel32.CloseHandle(thread)
+                    region = _Region()
+                    if (
+                        status >= 0
+                        and start.value
+                        and kernel32.VirtualQueryEx(
+                            process, start.value, ctypes.byref(region), ctypes.sizeof(region)
+                        )
+                        and region.AllocationBase
+                        and region.AllocationBase not in seen
+                    ):
+                        seen.add(region.AllocationBase)
+                        page = ctypes.create_string_buffer(0x1000)
+                        got = ctypes.c_size_t()
+                        if (
+                            kernel32.ReadProcessMemory(
+                                process, region.AllocationBase, page, 0x1000, ctypes.byref(got)
+                            )
+                            and pe_identity(page.raw[: got.value]) == identity
+                        ):
+                            return True
+            more = kernel32.Thread32Next(snapshot, ctypes.byref(entry))
+        return False
+    finally:
+        kernel32.CloseHandle(snapshot)
+        kernel32.CloseHandle(process)

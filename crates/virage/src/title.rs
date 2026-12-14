@@ -96,3 +96,63 @@ mod tests {
         assert!(parse(&[0u8; 0x200]).is_none());
     }
 }
+
+impl Header {
+    pub fn size_of_image(&self) -> usize {
+        self.size_of_image as usize
+    }
+}
+
+/// True once a thread of this process starts inside the title's image: the title's own
+/// code runs. A port that calls victory_on_title_mapped always does so before that.
+pub fn code_running(base: usize, size: usize) -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
+    };
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
+    use windows_sys::Win32::System::Threading::{
+        GetCurrentProcessId, OpenThread, THREAD_QUERY_LIMITED_INFORMATION,
+    };
+    type Query = unsafe extern "system" fn(isize, u32, *mut usize, u32, *mut u32) -> i32;
+    // SAFETY: plain Win32 calls on handles we own; the thread start address is read into a
+    // usize through ThreadQuerySetWin32StartAddress (9).
+    unsafe {
+        let Some(query) = GetProcAddress(
+            GetModuleHandleA(c"ntdll.dll".as_ptr().cast()),
+            c"NtQueryInformationThread".as_ptr().cast(),
+        ) else {
+            return false;
+        };
+        let query: Query = core::mem::transmute(query);
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+        if snapshot == INVALID_HANDLE_VALUE {
+            return false;
+        }
+        let pid = GetCurrentProcessId();
+        let mut entry: THREADENTRY32 = core::mem::zeroed();
+        entry.dwSize = core::mem::size_of::<THREADENTRY32>() as u32;
+        let mut found = false;
+        let mut more = Thread32First(snapshot, &mut entry) != 0;
+        while more && !found {
+            if entry.th32OwnerProcessID == pid {
+                let thread = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, 0, entry.th32ThreadID);
+                if !thread.is_null() {
+                    let mut start = 0usize;
+                    let status = query(
+                        thread as isize,
+                        9,
+                        &mut start,
+                        core::mem::size_of::<usize>() as u32,
+                        core::ptr::null_mut(),
+                    );
+                    found = status >= 0 && start >= base && start < base + size;
+                    CloseHandle(thread);
+                }
+            }
+            more = Thread32Next(snapshot, &mut entry) != 0;
+        }
+        CloseHandle(snapshot);
+        found
+    }
+}
