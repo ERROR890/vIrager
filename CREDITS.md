@@ -1,6 +1,9 @@
 # Credits
 
-VIrage is under the [MIT License](LICENSE). It builds on the work below.
+VIrage is free software under the [GNU General Public License, version 3 or later](LICENSE)
+(GPL-3.0-or-later). Versions up to 0.7.0 were released under the MIT License, and copies
+of those releases keep it. Contributions received under the MIT License, such as
+Androtim's MiniXS support below, keep their credit here. It builds on the work below.
 
 | Project | What VIrage takes from it | How |
 | --- | --- | --- |
