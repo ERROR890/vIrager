@@ -27,3 +27,8 @@ GTA VI NativeDB (https://github.com/modpapi/scripthook-vi, CC BY 4.0).
 licenses\ also holds the licenses of Python and the libraries included.
 
 VIrage is not affiliated with the game's publisher. No game files are included.
+
+The high-speed challenge: the last pass of virage-reference, fast-drive, crosses
+the map at 220 km/h. Some ports cannot stream the world that fast yet; the bench
+then stops with camera_not_on_route (exit 10). That is the port's limit, not a
+broken run. See https://github.com/VIrage-bench/VIrage/issues/85
