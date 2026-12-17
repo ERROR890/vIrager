@@ -34,6 +34,16 @@ process itself:
 The port needs no change of any kind: no save fix, no DLL list, no script hook.
 `virage.dll` keeps the game from writing saves during a run.
 
+### The high-speed challenge
+
+The last pass of `virage-reference`, `fast-drive`, crosses the map at 220 km/h.
+The game can be driven that fast, and the world has to stream in just as fast.
+Some ports cannot keep up yet: the camera freezes while the game goes on, and the
+bench stops there with `camera_not_on_route` (exit 10). That is the port's limit,
+not a broken run: the pass stays as it is until ports handle it. Kelvaroq engine
+0.3.1 fails it from time to time. See
+[#85](https://github.com/VIrage-bench/VIrage/issues/85).
+
 There are three ways to run VIrage. All take the same options and write the same results:
 
 - [With `virage.exe`](#run-with-virageexe): nothing else to install. Start here to run benchmarks.
