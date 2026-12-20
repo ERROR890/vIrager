@@ -310,6 +310,7 @@ class LoadMonitor:
     # Windows can take long to start its counters the first time after a boot.
     FIRST_SAMPLE_SECONDS = 60
     SAMPLE_SECONDS = 12
+    STARTUP_SAMPLE_SECONDS = 300
     started = False
 
     def __init__(self, log_file, errors):
@@ -339,10 +340,14 @@ class LoadMonitor:
 
     def sample(self, phase, args, *exclude):
         excluded = {os.getpid(), self.process.pid, *exclude}
+        if phase == "startup":
+            timeout = self.STARTUP_SAMPLE_SECONDS
+        elif self.started:
+            timeout = self.SAMPLE_SECONDS
+        else:
+            timeout = self.FIRST_SAMPLE_SECONDS
         try:
-            received = self.rows.get(
-                timeout=self.SAMPLE_SECONDS if self.started else self.FIRST_SAMPLE_SECONDS
-            )
+            received = self.rows.get(timeout=timeout)
         except queue.Empty as error:
             raise RunFailure("tooling", "Windows load counters stopped responding") from error
         if received is None:
