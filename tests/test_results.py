@@ -93,6 +93,22 @@ def test_slow_counters_are_awaited_once(monkeypatch):
     assert waits == [60, 12, 12]
 
 
+def test_counters_get_longer_while_the_game_starts():
+    waits = []
+
+    class Rows:
+        def get(self, timeout):
+            waits.append(timeout)
+            return (1, '{"cpu": [], "gpu": []}')
+
+    monitor = object.__new__(record.LoadMonitor)
+    monitor.process, monitor.rows, monitor.log_file = Namespace(pid=1), Rows(), io.StringIO()
+    limits = Namespace(max_background_cpu=15, max_background_gpu=20)
+    monitor.sample("startup", limits)
+    monitor.sample("capture", limits)
+    assert waits == [300, 12]
+
+
 def test_exit_codes_match_the_documentation():
     text = (record.ROOT / "docs/failures.md").read_text(encoding="utf-8")
     documented = {name: int(code) for code, name in re.findall(r"^\| (\d+) \| `(\w+)`", text, re.M)}
