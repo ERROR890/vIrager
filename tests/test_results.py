@@ -74,6 +74,52 @@ def test_background_load_leaves_out_the_game(gpu, overloaded):
     assert entry["invalid_gpu_counters"] == 1
 
 
+RTX = "luid_0x00000000_0x000142db"
+IGPU = "luid_0x00000000_0x00013df6"
+
+
+def hybrid_sample(gpu_rows, *exclude):
+    monitor = object.__new__(record.LoadMonitor)
+    monitor.process = Namespace(pid=1)
+    monitor.rows = queue.Queue()
+    monitor.rows.put((123, json.dumps({"cpu": [], "gpu": gpu_rows})))
+    monitor.log_file = io.StringIO()
+    limits = Namespace(max_background_cpu=15, max_background_gpu=20)
+    return monitor.sample("capture", limits, *exclude)
+
+
+@pytest.mark.parametrize(
+    ("dwm_adapter", "overloaded", "counted", "other"),
+    [(IGPU, False, 0, 30), (RTX, True, 30, 0)],
+)
+def test_background_gpu_counts_only_the_game_s_gpu(dwm_adapter, overloaded, counted, other):
+    game = 4242
+    entry = hybrid_sample(
+        [
+            {"Name": f"pid_{game}_{RTX}_phys_0_eng_0_engtype_3D", "UtilizationPercentage": 99},
+            # The game's own present copy on the display GPU does not make that its GPU.
+            {"Name": f"pid_{game}_{IGPU}_phys_0_eng_0_engtype_3D", "UtilizationPercentage": 5},
+            {
+                "Name": f"pid_2116_{dwm_adapter}_phys_0_eng_0_engtype_3D",
+                "UtilizationPercentage": 30,
+            },
+        ],
+        game,
+    )
+    assert entry["overloaded"] is overloaded
+    assert entry["background_gpu_busiest_engine_percent"] == counted
+    assert entry["background_gpu_other_adapters_percent"] == other
+
+
+def test_background_gpu_counts_every_gpu_until_the_game_uses_one():
+    entry = hybrid_sample(
+        [{"Name": f"pid_2116_{IGPU}_phys_0_eng_0_engtype_3D", "UtilizationPercentage": 30}], 4242
+    )
+    assert entry["overloaded"] is True
+    assert entry["background_gpu_busiest_engine_percent"] == 30
+    assert entry["background_gpu_other_adapters_percent"] == 0
+
+
 def test_slow_counters_are_awaited_once(monkeypatch):
     waits = []
 

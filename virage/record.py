@@ -306,6 +306,13 @@ def isolate_children():
         del os.environ[name]
 
 
+def adapter_of(engine):
+    """The GPU of a GPU Engine counter, e.g. `luid_0x00000000_0x000142db` in
+    `luid_0x00000000_0x000142db_phys_0_eng_0_engtype_3D`; empty when the name has none."""
+    match = re.match(r"(luid_0x[0-9a-fA-F]+_0x[0-9a-fA-F]+)_", engine)
+    return match[1].lower() if match else ""
+
+
 class LoadMonitor:
     # Windows can take long to start its counters the first time after a boot.
     FIRST_SAMPLE_SECONDS = 60
@@ -359,18 +366,37 @@ class LoadMonitor:
         cpu = sum(row["PercentProcessorTime"] for row in processes) / (os.cpu_count() or 1)
         engines = Counter()
         gpu_processes = Counter()
+        game_adapters = Counter()
         invalid_gpu_counters = 0
         for row in data["gpu"]:
             match = re.fullmatch(r"pid_(\d+)_(.+)", row["Name"])
-            if match and int(match[1]) not in excluded:
-                pid, engine = match.groups()
-                value = row["UtilizationPercentage"]
+            if not match:
+                continue
+            pid, engine = match.groups()
+            value = row["UtilizationPercentage"]
+            if int(pid) in exclude and 0 <= value <= 100:
+                game_adapters[adapter_of(engine)] = max(game_adapters[adapter_of(engine)], value)
+            if int(pid) not in excluded:
                 if not 0 <= value <= 100:
                     invalid_gpu_counters += 1
                     continue
                 engines[engine] += value
                 gpu_processes[pid] = max(gpu_processes[pid], value)
-        gpu = max(engines.values(), default=0)
+        # On hybrid laptops the display hangs off another GPU, and the compositor (dwm)
+        # copies each of the game's frames there: load the game itself causes, which does
+        # not compete with it. Only the GPU the game renders on counts, once it is known.
+        render_adapter = max(game_adapters, key=game_adapters.get, default=None)
+        on_render_adapter = [
+            value
+            for engine, value in engines.items()
+            if render_adapter is None or adapter_of(engine) == render_adapter
+        ]
+        other_adapters = [
+            value
+            for engine, value in engines.items()
+            if render_adapter is not None and adapter_of(engine) != render_adapter
+        ]
+        gpu = max(on_render_adapter, default=0)
         overloaded = cpu > args.max_background_cpu or gpu > args.max_background_gpu
         entry = {
             "qpc_ns": timestamp,
@@ -378,6 +404,7 @@ class LoadMonitor:
             "overloaded": overloaded,
             "background_cpu_percent": cpu,
             "background_gpu_busiest_engine_percent": gpu,
+            "background_gpu_other_adapters_percent": max(other_adapters, default=0),
             "invalid_gpu_counters": invalid_gpu_counters,
             "top_cpu": sorted(processes, key=lambda row: row["PercentProcessorTime"], reverse=True)[
                 :5
