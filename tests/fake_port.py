@@ -6,6 +6,7 @@ record.py reads durations from event timestamps, so an 8 s flight is written at 
 import ctypes
 import json
 import os
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -43,6 +44,14 @@ def wait_to_be_stopped():
 
 if mode == "no_hook":
     wait_to_be_stopped()
+if mode == "launcher":
+    # A launcher in front of the engine: the engine (this script again) runs as its
+    # child, and the launcher waits for it.
+    engine = subprocess.Popen(
+        [sys.executable, __file__, *sys.argv[1:]], env=dict(os.environ, FAKE_PORT_MODE="complete")
+    )
+    Path(os.environ["FAKE_PORT_CHILD_FILE"]).write_text(str(engine.pid), encoding="ascii")
+    sys.exit(engine.wait())
 # What virage.dll writes once it is in the game.
 # A port that loads virage.dll from its list calls it at once; FAKE_PORT_CALLS=0 plays one
 # that does not, so the runner has to load the DLL into it.
@@ -67,6 +76,15 @@ if secondary := os.environ.get("FAKE_PORT_LOG_FILE"):
     secondary_path.write_text("MiniXS play log\n", encoding="utf-8")
     print(f"MiniXS | Log: {secondary_path}", flush=True)
 
+if mode == "restart":
+    # An engine that starts again in a new process before the flight: the new virage.dll
+    # starts scenario.jsonl anew.
+    now = time.perf_counter_ns()
+    event("anchor", "player", now)
+    event("pass", "1", now + 1)
+    time.sleep(0.5)  # let the runner read them
+    (run / "scenario.jsonl").write_text("", encoding="utf-8")
+    time.sleep(0.2)
 now = time.perf_counter_ns()
 event("anchor", "player", now)
 for index in range(1, count + 1):

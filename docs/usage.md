@@ -67,7 +67,7 @@ track before it starts the game.
 ## What a run does
 
 1. The runner waits for the PC to be idle (`--max-background-cpu`, `--max-background-gpu`, `--idle-timeout`), creates the run folder in `runs/` and an empty data folder for the game inside it.
-2. It starts the port with the game and loads `virage.dll` into it. A port that reads a DLL list (`VICTORY_LOAD_DLLS`, `KELVAROQ_LOAD_DLLS` or `--load-dlls-env`) loads the same file a little earlier; with `--mods-dir` the port loads it from its mods folder instead.
+2. It starts the port with the game and loads `virage.dll` into it: into whichever process of the port runs the title's code, the started one or one it starts (a launcher's engine child, or an engine that starts itself again). A port that reads a DLL list (`VICTORY_LOAD_DLLS`, `KELVAROQ_LOAD_DLLS` or `--load-dlls-env`) loads the same file a little earlier; with `--mods-dir` the port loads it from its mods folder instead.
 3. Once the game is in memory, `virage.dll` changes it there, never on disk, and only on build 1.0.2.1:
    - the startup screens (legal notices, profile, "press a key", setup) are never created, so no key is sent;
    - the game lists no save, so every run is a new game, even if the port provides a save, and every save it asks to write completes without writing, so no save is ever written;
@@ -138,7 +138,7 @@ The runner gives the port the DLL to load (`virage.dll`) in `VICTORY_LOAD_DLLS` 
 | --- | --- |
 | `--load-dlls-env NAME` | The variable the port reads its DLL list from. Repeat it for several. It replaces the two defaults. |
 | `--env-prefix PREFIX` | The prefix of the port's settings, such as `OTHER_` for `OTHER_DATA_DIR`. Repeat it for several. It replaces the two defaults. |
-| `--no-inject` | By default the runner loads `virage.dll` into every port itself, right after starting it, as well as giving it the DLL list: a port that reads the list loads the same file earlier. If injection fails, the run stops with `hook_not_loaded`. `--no-inject` leaves loading to the port alone. With `--mods-dir` the runner does not inject. The idea of loading into any port comes from [BenchFlight](https://github.com/fixafail/BenchFlight); none of its code is used. |
+| `--no-inject` | By default the runner loads `virage.dll` into every port itself, as well as giving it the DLL list: a port that reads the list loads the same file earlier. The runner waits until a thread runs the title's code, in the started process or any process it starts, directly or not, and loads the DLL into that process unless it already holds `virage.dll`; it keeps watching, so an engine that starts again in a new process gets it there too. `run.json` lists where it went (`launch.inject_targets`). If injection fails, the run stops with `hook_not_loaded`. `--no-inject` leaves loading to the port alone. With `--mods-dir` the runner does not inject. The idea of loading into any port comes from [BenchFlight](https://github.com/fixafail/BenchFlight); none of its code is used. |
 | `--mods-dir PATH` | The folder whose DLLs the port loads by itself. The runner puts `virage.dll` there for the run, and removes it at the end, whatever the outcome. There, `virage.dll` patches the game from its own thread. |
 
 With `--mods-dir`, the runner never touches the files already in the folder. It lists them in `run.json` (`launch.mods_dir.present`) and warns that other mods may change the measurement. It refuses to start if a `virage*.dll` file from an earlier run is still there: delete it with the port closed. A port that calls no function of the DLLs it loads gets the startup patches from a thread of `virage.dll`; if the port loads it after the game showed its first screens, they come too late, and the run cannot reach the world.
@@ -152,7 +152,7 @@ uv run --locked python record.py --track virage-reference `
     --mods-dir "$env:LOCALAPPDATA\darner\mods"
 ~~~
 
-The runner waits for two background-load samples below the limits. A breach during capture marks the run `contaminated`. Defaults are 15% total CPU and 20% for the busiest GPU engine outside Victory. Adjust them with `--max-background-cpu` and `--max-background-gpu`.
+The runner waits for two background-load samples below the limits. A breach during capture marks the run `contaminated`. Defaults are 15% total CPU and 20% for the busiest GPU engine outside the game. The game is the started process and every process it starts, directly or not (the runner holds them in a job object of its own; `run.json` `launch.process_tree`), so a launcher's engine child or an engine that started itself again is not counted as background; each load sample lists them (`game_pids` in `load.jsonl`). Adjust the limits with `--max-background-cpu` and `--max-background-gpu`. At the end of the run the runner ends the started process, then any process of the game still running.
 
 Use `--wpr` from an administrator terminal to [capture a Windows diagnostic trace](development.md#diagnose-a-flyover-freeze).
 

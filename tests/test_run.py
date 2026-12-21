@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from virage import record
+from virage import tree as tree_module
 
 FAKE_PORT = Path(__file__).with_name("fake_port.py")
 
@@ -27,7 +28,10 @@ class FakeMonitor:
     def wait_for_idle(self, args):
         pass
 
+    excluded = []
+
     def sample(self, phase, args, *exclude):
+        FakeMonitor.excluded.append(exclude)
         if self.interrupt:
             raise KeyboardInterrupt
         time.sleep(0.02)
@@ -84,6 +88,7 @@ def launch(tmp_path, monkeypatch, write_track):
     start.environments = environments
     start.commands = commands
     monkeypatch.setattr(record, "LoadMonitor", FakeMonitor)
+    monkeypatch.setattr(FakeMonitor, "excluded", [])
     monkeypatch.setattr(record.subprocess, "Popen", popen)
     return start
 
@@ -279,8 +284,49 @@ def test_inject_loads_virage_dll_when_the_port_does_not(launch, monkeypatch, tmp
     assert environment["VICTORY_LOAD_DLLS"].endswith("virage.dll")
     assert environment["BENCHMARK_BOOT_FALLBACK"] == "1"
     assert report["launch"]["inject"] == "injected"
-    [(pid, dll)] = calls
-    assert pid > 0 and dll == environment["VICTORY_LOAD_DLLS"]
+    # Here every process "runs the title" (Python's own launcher may start a child too).
+    assert calls and all(dll == environment["VICTORY_LOAD_DLLS"] for _, dll in calls)
+    assert calls[0][0] == report["launch"]["process_tree"][0]["pid"]
+    assert len({pid for pid, _ in calls}) == len(calls)
+
+
+def test_inject_follows_the_title_into_a_child(launch, monkeypatch, tmp_path):
+    """A launcher starts the engine as its child: virage.dll goes into the child, the
+    child's load is the game's, and the child ends with the run."""
+    child_file = tmp_path / "child.pid"
+    monkeypatch.setenv("FAKE_PORT_CHILD_FILE", str(child_file))
+    monkeypatch.setenv("FAKE_PORT_CALLS", "0")
+    calls = []
+
+    def inject(pid, dll):
+        calls.append(pid)
+        (Path(dll).parent / "virage-loaded.txt").write_text("load-time thread\n")
+
+    def title(pid, identity):
+        return child_file.is_file() and pid == int(child_file.read_text(encoding="ascii"))
+
+    monkeypatch.setattr("virage.record.inject", inject)
+    monkeypatch.setattr("virage.record.title_code_running", title)
+    code, report = launch("launcher")
+    assert code == 0, report.get("reason")
+    child = int(child_file.read_text(encoding="ascii"))
+    assert calls == [child]
+    assert report["launch"]["inject"] == "injected"
+    assert [t["pid"] for t in report["launch"]["inject_targets"]] == [child]
+    tree = report["launch"]["process_tree"]
+    assert child in {member["pid"] for member in tree}
+    # Load samples taken during the flight leave the engine out.
+    assert any(child in exclude for exclude in FakeMonitor.excluded)
+    # The engine waits to be stopped: the runner ended it with its launcher.
+    assert all(member["ended"] for member in tree)
+    assert tree_module.creation_time(child) is None
+
+
+def test_a_restart_before_the_flight_starts_the_session_again(launch):
+    code, report = launch("restart")
+    assert (code, report["status"]) == (0, "complete"), report.get("reason")
+    assert report["scenario"]["restarts"] == 1
+    assert [entry["status"] for entry in report["passes"]] == ["complete", "complete"]
 
 
 def test_no_inject_leaves_loading_to_the_port(launch, monkeypatch):

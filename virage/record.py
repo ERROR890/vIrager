@@ -22,6 +22,7 @@ from uuid import uuid4
 
 from virage.inject import inject, pe_identity, title_code_running
 from virage.track_config import camera_path_csv, read_track
+from virage.tree import ProcessTree, module_loaded
 
 # True in virage.exe, the runner packaged with its own Python.
 PACKAGED = getattr(sys, "frozen", False)
@@ -339,6 +340,8 @@ class LoadMonitor:
         self.rows.put(None)
 
     def sample(self, phase, args, *exclude):
+        """One load sample. `exclude` names the game's processes (its whole tree): they
+        are the measurement, not background load."""
         excluded = {os.getpid(), self.process.pid, *exclude}
         if phase == "startup":
             timeout = self.STARTUP_SAMPLE_SECONDS
@@ -384,6 +387,8 @@ class LoadMonitor:
             ],
             "top_gpu": gpu_processes.most_common(5),
         }
+        if exclude:
+            entry["game_pids"] = sorted(exclude)
         self.log_file.write(json.dumps(entry) + "\n")
         self.log_file.flush()
         return entry
@@ -498,8 +503,12 @@ class SaveWatch:
         return None
 
 
-def wait_for_scenario(game, run, args, passes, monitor, report):
-    """Follow the plugin through every pass. True when background load disturbed a capture."""
+def wait_for_scenario(game, run, args, passes, monitor, report, tree=None, injector=None):
+    """Follow the plugin through every pass. True when background load disturbed a capture.
+
+    `tree` holds the game's processes, left out of the background load; `injector`, when
+    the runner loads virage.dll itself, follows them to the one that runs the title.
+    """
     order = expected_events(len(passes))
     event_file = run / "scenario.jsonl"
     frame_file = run / "presents.csv"
@@ -526,7 +535,10 @@ def wait_for_scenario(game, run, args, passes, monitor, report):
     next_nudge = None
     hook_deadline = time.monotonic() + HOOK_TIMEOUT_SECONDS
     hook_log = run / "virage-loaded.txt"
+    first_line = None
     while time.monotonic() < deadline:
+        if injector is not None and injector.error is not None:
+            raise RunFailure("hook_not_loaded", str(injector.error))
         if hook_deadline and hook_log.is_file():
             hook_deadline = None
         elif hook_deadline and time.monotonic() >= hook_deadline and game.poll() is None:
@@ -542,6 +554,22 @@ def wait_for_scenario(game, run, args, passes, monitor, report):
         exited = game.poll() is not None
         if event_file.is_file():
             lines = event_file.read_text(encoding="utf-8").rpartition("\n")[0].splitlines()
+            if events and (not lines or lines[0] != first_line):
+                # virage.dll starts scenario.jsonl anew when it loads: the game started
+                # again in a new process (an engine that restarts itself).
+                if "capture_start_qpc_ns" in report:
+                    raise RunFailure(
+                        "scenario_mismatch",
+                        f"The game started again during the {args.scenario}",
+                    )
+                print(f"{args.scenario.capitalize()}: the game started again", flush=True)
+                report["scenario"]["restarts"] = report["scenario"].get("restarts", 0) + 1
+                events.clear()
+                current = None
+                for entry in entries:
+                    entry.update(status="not_run", events=[])
+            if lines and not events:
+                first_line = lines[0]
             for line in lines[len(events) :]:
                 event = json.loads(line)
                 kind, name = event["event"], event["name"]
@@ -644,17 +672,24 @@ def wait_for_scenario(game, run, args, passes, monitor, report):
                 last_frame_change = now
             elif now - last_frame_change >= 12:
                 if passes[current].flight_trace:
-                    report["hang_dump"] = write_hang_dump(game.pid, run / "flight-hang.dmp")
+                    # The process that runs the title, not a launcher in front of it.
+                    target = (injector.target if injector else None) or game.pid
+                    report["hang_dump"] = write_hang_dump(target, run / "flight-hang.dmp")
                     if "file" in report["hang_dump"]:
                         time.sleep(2)
                         if game.poll() is None:
                             report["hang_dump_followup"] = write_hang_dump(
-                                game.pid, run / "flight-hang-followup.dmp"
+                                target, run / "flight-hang-followup.dmp"
                             )
                 raise RunFailure(
                     "frames_stalled", f"No frames presented for 12 s during {args.scenario}"
                 )
-        samples.append(monitor.sample(phase, args, game.pid))
+        if injector is not None and events:
+            injector.relaxed = True
+        if tree is not None:
+            tree.refresh()
+        game_pids = tree.pids() if tree is not None else {game.pid}
+        samples.append(monitor.sample(phase, args, *sorted(game_pids)))
     raise RunFailure(
         "scenario_timeout" if "capture_start_qpc_ns" in report else "startup_timeout",
         f"{args.scenario.capitalize()} timed out waiting for {waiting_for}; "
@@ -662,35 +697,90 @@ def wait_for_scenario(game, run, args, passes, monitor, report):
     )
 
 
-def inject_when_needed(game, run, dll, game_exe):
-    """Loads virage.dll into the port unless the port loads it itself; returns how it got in.
+class Injector(threading.Thread):
+    """Loads virage.dll into each process of the game's tree that runs the title's code.
 
     A port that loads it from its DLL list calls it once the title is mapped and before the
-    title's code runs (virage-loaded.txt appears). So the runner waits for one of the two:
-    that call, or a thread running the title's code, and only injects in the second case.
-    Injecting earlier, before the port set the title up, crashed the game deep in a full
-    bench (a stack overflow in the fast drive), while the port's own load did not.
+    title's code runs. So the runner waits until a thread runs the title's code, and injects
+    only into a process that does not hold virage.dll by then. Injecting earlier, before
+    the port set the title up, crashed the game deep in a full bench (a stack overflow in
+    the fast drive), while the port's own load did not.
+
+    The title need not run in the process the runner started: a launcher may start the
+    engine as a child, and an engine may start itself again in a new process. So every
+    process of the tree (`ProcessTree`) is watched, for the whole session.
     """
-    with game_exe.open("rb") as file:
-        identity = pe_identity(file.read(0x1000))
-    marker = run / "virage-loaded.txt"
-    deadline = time.monotonic() + HOOK_TIMEOUT_SECONDS
-    while time.monotonic() < deadline and game.poll() is None:
-        if marker.exists():
-            return "port"
-        if title_code_running(game.pid, identity):
-            if marker.exists():
-                return "port"
-            try:
-                inject(game.pid, str(dll))
-            except OSError as error:
-                raise RunFailure("hook_not_loaded", str(error)) from error
+
+    FAST_SECONDS = 0.02
+    # Once the session has begun: a restart then fails the run anyway.
+    SLOW_SECONDS = 0.25
+
+    def __init__(self, tree, dll, identity, marker):
+        super().__init__(daemon=True, name="virage-injector")
+        self.tree = tree
+        self.dll = str(dll)
+        self.identity = identity
+        self.marker = marker
+        self.targets = []
+        self.error = None
+        self.relaxed = False
+        self._done = set()
+        self._halt = threading.Event()
+        self._lock = threading.Lock()
+
+    def stop(self):
+        self._halt.set()
+        if self.is_alive():
+            self.join(timeout=5)
+
+    @property
+    def target(self):
+        """The process virage.dll last went into (or was found in), or None."""
+        with self._lock:
+            return self.targets[-1]["pid"] if self.targets else None
+
+    def outcome(self):
+        """For run.json launch.inject: injected, port (it loaded virage.dll), or none."""
+        with self._lock:
+            hows = {target["how"] for target in self.targets}
+        if "injected" in hows:
             return "injected"
-        time.sleep(0.02)
-    return "not needed" if marker.exists() else "none"
+        return "port" if hows or self.marker.exists() else "none"
+
+    def run(self):
+        started = time.monotonic()
+        while not self._halt.is_set():
+            try:
+                self.tree.refresh()
+                for member in self.tree.live():
+                    key = (member["pid"], member["created"])
+                    if key in self._done or not title_code_running(member["pid"], self.identity):
+                        continue
+                    self._done.add(key)
+                    loaded = module_loaded(member["pid"], "virage.dll")
+                    with self._lock:
+                        injected_before = any(t["how"] == "injected" for t in self.targets)
+                    if loaded or (loaded is None and self.marker.exists() and not injected_before):
+                        how = "port"
+                    else:
+                        inject(member["pid"], self.dll)
+                        how = "injected"
+                    with self._lock:
+                        self.targets.append(
+                            {
+                                "pid": member["pid"],
+                                "name": member["name"],
+                                "how": how,
+                                "after_s": round(time.monotonic() - started, 3),
+                            }
+                        )
+            except OSError as error:
+                self.error = error
+                return
+            self._halt.wait(self.SLOW_SECONDS if self.relaxed else self.FAST_SECONDS)
 
 
-def wait_for_scout(game, run):
+def wait_for_scout(game, run, injector=None):
     """The route scout: the game stays open until the player closes it."""
     print(
         "Scout: in the game, F9 marks the player's position, M records the camera, N drives; "
@@ -700,6 +790,8 @@ def wait_for_scout(game, run):
     )
     deadline = time.monotonic() + HOOK_TIMEOUT_SECONDS
     while game.poll() is None:
+        if injector is not None and injector.error is not None:
+            raise RunFailure("hook_not_loaded", str(injector.error))
         if deadline and (run / "virage-loaded.txt").is_file():
             deadline = None
         elif deadline and time.monotonic() >= deadline:
@@ -960,7 +1052,7 @@ def record(args, passes):
         load_dlls_env=load_dlls_env, env_prefix=env_prefixes, subcommand=subcommand
     )
     save_report(report_path, report)
-    game = monitor = None
+    game = monitor = tree = injector = None
     added = []
     try:
         environment = {
@@ -1091,13 +1183,20 @@ def record(args, passes):
             game = subprocess.Popen(
                 command, env=environment, cwd=run, stdout=game_log, stderr=subprocess.STDOUT
             )
+            # The game's processes: the one started here and all it starts in turn.
+            tree = ProcessTree(game.pid, executable.name)
             if inject_dll:
-                report["launch"]["inject"] = inject_when_needed(game, run, run_dll, game_exe)
+                with game_exe.open("rb") as file:
+                    identity = pe_identity(file.read(0x1000))
+                injector = Injector(tree, run_dll, identity, run / "virage-loaded.txt")
+                injector.start()
             if args.scout:
-                wait_for_scout(game, run)
+                wait_for_scout(game, run, injector)
                 report["status"] = "complete"
             else:
-                disturbed = wait_for_scenario(game, run, args, passes, monitor, report)
+                disturbed = wait_for_scenario(
+                    game, run, args, passes, monitor, report, tree, injector
+                )
                 report["status"] = "contaminated" if disturbed else "complete"
     except KeyboardInterrupt:
         report.update(
@@ -1107,8 +1206,16 @@ def record(args, passes):
         failure = getattr(error, "failure", {"code": "internal"})
         report.update(status="failed", reason=str(error), failure=failure)
     finally:
-        if added:
-            remove_loader(mods_dir, added, report)
+        if injector is not None:
+            injector.stop()
+            report["launch"]["inject"] = injector.outcome()
+            report["launch"]["inject_targets"] = injector.targets
+            if injector.error is not None and report["status"] not in {"failed", "cancelled"}:
+                report.update(
+                    status="failed",
+                    reason=f"Cannot load virage.dll: {injector.error}",
+                    failure={"code": "hook_not_loaded"},
+                )
         for process in (game, monitor.process if monitor else None):
             try:
                 terminate(process)
@@ -1118,6 +1225,18 @@ def record(args, passes):
                 report.setdefault("reason", message)
                 report.setdefault("failure", {"code": "tooling"})
                 report["status"] = "failed"
+        if tree is not None:
+            # Whatever the game started and left running (a port with no job of its own
+            # to end its children), then the record of who was counted as the game.
+            try:
+                if ended := tree.terminate_rest():
+                    report["launch"]["ended_with_the_game"] = ended
+            except OSError as error:
+                report.setdefault("cleanup_errors", []).append(f"Cannot stop the game: {error}")
+            report["launch"]["process_tree"] = tree.describe()
+        # Once the game is gone: a game that still maps virage.dll keeps it from deletion.
+        if added:
+            remove_loader(mods_dir, added, report)
         stopped = time.perf_counter_ns()
         for entry in report["passes"]:
             if entry["status"] == "running":
