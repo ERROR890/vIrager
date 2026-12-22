@@ -7,6 +7,12 @@
 //!
 //! Which tick: as ScriptHook VI does it, after the outermost `script_call` of one thread
 //! (pinned; another thread takes over after 250 ms of silence), at most once per 15 ms.
+//! During a flight (`pace_by_frames`) the tick instead follows an outermost call on any
+//! thread, once per frame the game presents: the game spreads its script calls over many
+//! threads and may run scripts on the pinned one only every few frames, and the flight
+//! places its camera once per tick, so the camera would hold still for those frames and
+//! jump. Before the world is up (loading screens) natives called after some of those
+//! threads' calls crash, so everything else keeps the pinned tick.
 //! A scripted camera needs a tick that follows a script able to own it: `owner_tick` asks
 //! for one, and the next outermost call where the game's owner check (RVA 0x4F61E80)
 //! answers yes ticks too.
@@ -28,6 +34,8 @@ const STORY_MODES: [u32; 2] = [0x5B5EEFFE, 0xFF2E93E0];
 const ARM_TICKS: u32 = 30;
 const SPACING_US: u64 = 15_000;
 const REPIN_US: u64 = 250_000;
+/// Paced by frames, but no frame presented for this long: ticks follow `SPACING_US`.
+const PRESENT_STALL_US: u64 = 100_000;
 
 static BASE: AtomicUsize = AtomicUsize::new(0);
 static SCRIPT: AtomicUsize = AtomicUsize::new(0);
@@ -38,6 +46,10 @@ static WANT_OWNER: AtomicBool = AtomicBool::new(false);
 static PINNED: AtomicU32 = AtomicU32::new(0);
 static STORY_STREAK: AtomicU32 = AtomicU32::new(0);
 static LAST_US: AtomicU64 = AtomicU64::new(0);
+/// The flight is on: one tick per presented frame, on any thread.
+static BY_FRAMES: AtomicBool = AtomicBool::new(false);
+/// Frames presented at the last tick.
+static LAST_PRESENTS: AtomicUsize = AtomicUsize::new(0);
 
 thread_local! {
     /// The fiber the tick runs on, to switch back to from `wait`.
@@ -87,10 +99,34 @@ fn in_story() -> bool {
     current == requested && STORY_MODES.contains(&current)
 }
 
+/// From the flight: one tick per presented frame, after a script call on any thread (`on`),
+/// or the pinned tick again.
+pub fn pace_by_frames(on: bool) {
+    BY_FRAMES.store(on, Ordering::Relaxed);
+}
+
+/// Paced by frames: whether a frame was presented since the last tick, or, with none for
+/// `PRESENT_STALL_US` (or frame capture off: `presents` stays 0), `SPACING_US` has passed.
+fn frame_due(presents: usize, last_presents: usize, now: u64, last: u64) -> bool {
+    let since = now.saturating_sub(last);
+    if presents != 0 && since < PRESENT_STALL_US {
+        presents != last_presents
+    } else {
+        since >= SPACING_US
+    }
+}
+
 fn gate_allows(thread: u32, now: u64) -> bool {
     let pinned = PINNED.load(Ordering::Relaxed);
     let last = LAST_US.load(Ordering::Relaxed);
-    if pinned == 0 {
+    let presents = crate::present::PRESENTS.load(Ordering::Relaxed);
+    if BY_FRAMES.load(Ordering::Relaxed) {
+        if !frame_due(presents, LAST_PRESENTS.load(Ordering::Relaxed), now, last) {
+            return false;
+        }
+        // The thread that ticked last is the pinned one when the flight ends.
+        PINNED.store(thread, Ordering::Relaxed);
+    } else if pinned == 0 {
         PINNED.store(thread, Ordering::Relaxed);
     } else if pinned != thread {
         if now - last < REPIN_US {
@@ -100,6 +136,7 @@ fn gate_allows(thread: u32, now: u64) -> bool {
     } else if now - last < SPACING_US {
         return false;
     }
+    LAST_PRESENTS.store(presents, Ordering::Relaxed);
     LAST_US.store(now, Ordering::Relaxed);
     true
 }
@@ -198,4 +235,27 @@ pub fn owner_tick() -> bool {
         wait(0);
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paced_by_frames_one_tick_per_presented_frame() {
+        // Frame 7 ticked at 0 ms: more calls in the same frame wait, the next frame ticks
+        // at once, even sooner than the spacing.
+        assert!(!frame_due(7, 7, 5_000, 0));
+        assert!(!frame_due(7, 7, 40_000, 0));
+        assert!(frame_due(8, 7, 5_000, 0));
+    }
+
+    #[test]
+    fn paced_by_frames_without_frames_the_spacing_paces_the_ticks() {
+        // Frame capture off: no present is ever counted.
+        assert!(!frame_due(0, 0, 10_000, 0));
+        assert!(frame_due(0, 0, SPACING_US, 0));
+        // A frame held past the stall limit (a loading screen): ticks go on.
+        assert!(frame_due(7, 7, PRESENT_STALL_US, 0));
+    }
 }

@@ -12,7 +12,7 @@ use std::io::Write;
 use std::time::Instant;
 
 use crate::natives::{self as n, Entity, Vec3};
-use crate::script::{owner_tick, wait};
+use crate::script::{owner_tick, pace_by_frames, wait};
 
 const POSITION_TOLERANCE: f32 = 2.0;
 const ROUTE_TOLERANCE: f32 = 6.0;
@@ -272,6 +272,23 @@ const fn joaat(text: &str) -> u32 {
     hash = hash.wrapping_add(hash << 3);
     hash ^= hash >> 11;
     hash.wrapping_add(hash << 15)
+}
+
+/// While it lives, the script ticks once per presented frame (`script::pace_by_frames`): the
+/// camera then moves on every frame.
+struct FramePaced;
+
+impl FramePaced {
+    fn on() -> FramePaced {
+        pace_by_frames(true);
+        FramePaced
+    }
+}
+
+impl Drop for FramePaced {
+    fn drop(&mut self) {
+        pace_by_frames(false);
+    }
 }
 
 struct Camera(i32);
@@ -663,6 +680,7 @@ fn run_pass(events: &Events, ped: Entity, anchor: Vec3, first: bool, pass: u64) 
         true,
         weather_readback(weather),
     );
+    let _frame_paced = FramePaced::on();
 
     let mut camera_point = eye(flight_position(0.0));
     let mut previous_camera_point = camera_point;
