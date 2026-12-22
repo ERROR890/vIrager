@@ -20,5 +20,8 @@ class BundleHook(BuildHookInterface):
             if not folder.is_dir():
                 raise FileNotFoundError(folder)
             build_data["force_include"][str(folder)] = f"virage/{name}"
+        root = Path(__file__).resolve().parent
+        for name in ("CREDITS.md", "CHANGES-DORA.md"):
+            build_data["force_include"][str(root / name)] = f"virage/{name}"
         build_data["pure_python"] = False
         build_data["tag"] = "py3-none-win_amd64"

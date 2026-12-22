@@ -8,5 +8,7 @@ To build it all again, from virage\ (see docs\development.md), with Rust and uv:
 
   uv run --locked --group release python package.py
 
-virage.dll uses the windows-sys crate (MIT), fetched by Cargo at the version in
-Cargo.lock.
+virage.dll uses the windows-sys and windows-link crates (MIT), fetched by Cargo
+at the version in Cargo.lock. Native addresses come from ScriptHook VI's GTA VI
+NativeDB (CC BY 4.0, https://creativecommons.org/licenses/by/4.0/). Notices and
+license texts are in virage\packaging\.

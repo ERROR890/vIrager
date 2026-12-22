@@ -11,6 +11,8 @@ vIrager is the benchmark flight runner bundled with Dora Bench. It replays the
 same in-game camera routes on every run so results can be compared, and writes
 the raw measurements, logs, and diagnostics needed to explain a run afterwards.
 
+vIrager is not affiliated with the game's publisher. No game files are included.
+
 ## Why this fork exists
 
 Upstream VIrage 0.7.3 ends a flight as soon as one check trips for about a
@@ -160,13 +162,16 @@ This fork is modified from VIrage 0.7.3 by The VIrage Team and remains under
 the **GNU General Public License v3 or later (GPL-3.0-or-later)**; see
 [LICENSE](LICENSE). Upstream credits are kept in [CREDITS.md](CREDITS.md).
 The packaged zip includes a generated `licenses\` folder (VIrage, Python,
-windows-sys, PyInstaller, libffi texts); the source tree carries `LICENSE` and
-the notices under `packaging\`.
+windows-sys / windows-link, PyInstaller, libffi, and CC-BY-4.0 notice texts);
+the source tree carries `LICENSE` and the notices under `packaging\`, including
+the MIT notice for GitHub Spec Kit (`packaging\spec-kit-LICENSE.txt`).
 
 Native addresses and layouts come from the **GTA VI NativeDB of ScriptHook VI
-(CC BY 4.0)**; `windows-sys` (MIT) is compiled into `virage.dll`. The project
-license expression is `GPL-3.0-or-later AND CC-BY-4.0`. VIrage used ScriptHook
-VI up to 0.6; no ScriptHook VI code has been built or shipped since 0.7.
+(CC BY 4.0)** (<https://creativecommons.org/licenses/by/4.0/>);
+`windows-sys` and `windows-link` (MIT) are compiled into `virage.dll`. The
+project license expression is `GPL-3.0-or-later AND CC-BY-4.0`. VIrage used
+ScriptHook VI up to 0.6; no ScriptHook VI code has been built or shipped since
+0.7.
 
 ## Links
 

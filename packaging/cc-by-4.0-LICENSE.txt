@@ -1,0 +1,11 @@
+GTA VI NativeDB of ScriptHook VI
+https://github.com/modpapi/scripthook-vi
+Licensed under Creative Commons Attribution 4.0 International (CC BY 4.0)
+https://creativecommons.org/licenses/by/4.0/
+
+The addresses and argument layouts of the game's script functions (natives)
+in `crates/virage/src/natives.rs` and `scout.rs`, and the script tick and
+story-mode gate rules followed by `tick.rs` and `script.rs`, are adapted from
+ScriptHook VI and its GTA VI NativeDB. Changes were made for VIrage: the
+natives are called from rewritten Rust code. VIrage used ScriptHook VI itself
+until 0.6; since 0.7 none of ScriptHook VI's code is built or shipped.

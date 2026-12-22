@@ -42,6 +42,8 @@ def copy_licenses(output):
         "Python": Path(sys.base_prefix) / "LICENSE.txt",
         # Compiled into virage.dll (Cargo.lock): windows-sys and windows-link, MIT.
         "windows-sys": ROOT / "packaging/windows-sys-LICENSE.txt",
+        # Native addresses and layouts from ScriptHook VI's GTA VI NativeDB, CC BY 4.0.
+        "CC-BY-4.0": ROOT / "packaging/cc-by-4.0-LICENSE.txt",
     }
     [files["PyInstaller"]] = [
         file.locate()

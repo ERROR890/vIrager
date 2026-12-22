@@ -86,6 +86,7 @@ def main(dist):
         for name, expected in manifest["files"].items():
             assert digest(app / name) == expected, f"{name} does not match the manifest"
 
+        assert (app / "licenses/CC-BY-4.0.txt").is_file()
         check_runner(work, app / "virage.exe", app / "tools")
 
         # The wheel, installed in an environment of its own.
@@ -102,6 +103,9 @@ def main(dist):
         )
         assert digest(package / "tools/virage.dll") == digest(app / "tools/virage.dll")
         assert (package / "licenses/windows-sys.txt").is_file()
+        assert (package / "licenses/CC-BY-4.0.txt").is_file()
+        assert (package / "CREDITS.md").is_file()
+        assert (package / "CHANGES-DORA.md").is_file()
     print(f"{archive.name}, {wheel.name}: OK")
 
 
