@@ -74,6 +74,137 @@ def test_background_load_leaves_out_the_game(gpu, overloaded):
     assert entry["invalid_gpu_counters"] == 1
 
 
+RTX = "luid_0x00000000_0x000142db"
+IGPU = "luid_0x00000000_0x00013df6"
+
+
+def load_monitor():
+    monitor = object.__new__(record.LoadMonitor)
+    monitor.process = Namespace(pid=1)
+    monitor.rows = queue.Queue()
+    monitor.log_file = io.StringIO()
+    return monitor
+
+
+def hybrid_sample(gpu_rows, *exclude, monitor=None):
+    monitor = monitor or load_monitor()
+    monitor.rows.put((123, json.dumps({"cpu": [], "gpu": gpu_rows})))
+    limits = Namespace(max_background_cpu=15, max_background_gpu=20)
+    return monitor.sample("capture", limits, *exclude)
+
+
+def gpu_row(pid, adapter, percent, engine_type="3D"):
+    prefix = f"{adapter}_" if adapter else ""
+    return {
+        "Name": f"pid_{pid}_{prefix}phys_0_eng_0_engtype_{engine_type}",
+        "UtilizationPercentage": percent,
+    }
+
+
+@pytest.mark.parametrize(
+    ("dwm_adapter", "overloaded", "counted", "other"),
+    [(IGPU, False, 0, 30), (RTX, True, 30, 0)],
+)
+def test_background_gpu_counts_only_the_game_s_gpu(dwm_adapter, overloaded, counted, other):
+    game = 4242
+    entry = hybrid_sample(
+        [
+            {"Name": f"pid_{game}_{RTX}_phys_0_eng_0_engtype_3D", "UtilizationPercentage": 99},
+            # The game's own present copy on the display GPU does not make that its GPU.
+            {"Name": f"pid_{game}_{IGPU}_phys_0_eng_0_engtype_3D", "UtilizationPercentage": 5},
+            {
+                "Name": f"pid_2116_{dwm_adapter}_phys_0_eng_0_engtype_3D",
+                "UtilizationPercentage": 30,
+            },
+        ],
+        game,
+    )
+    assert entry["overloaded"] is overloaded
+    assert entry["background_gpu_busiest_engine_percent"] == counted
+    assert entry["background_gpu_other_adapters_percent"] == other
+
+
+def test_background_gpu_counts_every_gpu_until_the_game_uses_one():
+    entry = hybrid_sample(
+        [{"Name": f"pid_2116_{IGPU}_phys_0_eng_0_engtype_3D", "UtilizationPercentage": 30}], 4242
+    )
+    assert entry["overloaded"] is True
+    assert entry["background_gpu_busiest_engine_percent"] == 30
+    assert entry["background_gpu_other_adapters_percent"] == 0
+
+
+@pytest.mark.parametrize(
+    ("game_adapter", "background_adapter"),
+    [(RTX, ""), ("", RTX)],
+    ids=["background-without-luid", "game-without-luid"],
+)
+def test_background_gpu_without_a_known_gpu_still_counts(game_adapter, background_adapter):
+    game = 4242
+    entry = hybrid_sample(
+        [gpu_row(game, game_adapter, 99), gpu_row(2116, background_adapter, 45)], game
+    )
+    assert entry["overloaded"] is True
+    assert entry["background_gpu_busiest_engine_percent"] == 45
+    assert entry["background_gpu_other_adapters_percent"] == 0
+
+
+@pytest.mark.parametrize("game_load", [0, 5], ids=["idle", "tie"])
+def test_background_gpu_counts_every_gpu_while_the_game_s_gpu_is_unclear(game_load):
+    game = 4242
+    entry = hybrid_sample(
+        [
+            gpu_row(game, IGPU, game_load),
+            gpu_row(game, RTX, game_load),
+            gpu_row(2116, RTX, 30),
+        ],
+        game,
+    )
+    assert entry["render_adapter"] is None
+    assert entry["overloaded"] is True
+    assert entry["background_gpu_busiest_engine_percent"] == 30
+
+
+def test_the_game_s_gpu_survives_a_quiet_second_and_light_display_work():
+    game, monitor = 4242, load_monitor()
+    first = hybrid_sample([gpu_row(game, RTX, 95)], game, monitor=monitor)
+    # The RTX idles for a second while the game's present copy shows on the display GPU.
+    quiet = hybrid_sample(
+        [gpu_row(game, RTX, 0), gpu_row(game, IGPU, 2), gpu_row(2116, RTX, 30)],
+        game,
+        monitor=monitor,
+    )
+    tie = hybrid_sample(
+        [gpu_row(game, RTX, 5), gpu_row(game, IGPU, 5), gpu_row(2116, IGPU, 30)],
+        game,
+        monitor=monitor,
+    )
+    assert first["render_adapter"] == quiet["render_adapter"] == tie["render_adapter"] == RTX
+    assert quiet["overloaded"] is True
+    assert tie["overloaded"] is False
+    assert tie["background_gpu_other_adapters_percent"] == 30
+
+
+def test_the_game_s_3d_engine_decides_its_gpu():
+    game = 4242
+    entry = hybrid_sample(
+        [
+            gpu_row(game, IGPU, 40, engine_type="Copy"),
+            gpu_row(game, RTX, 20),
+            gpu_row(2116, IGPU, 30),
+        ],
+        game,
+    )
+    assert entry["render_adapter"] == RTX
+    assert entry["overloaded"] is False
+
+
+def test_the_game_s_gpu_changes_when_another_carries_its_load():
+    game, monitor = 4242, load_monitor()
+    hybrid_sample([gpu_row(game, IGPU, 3)], game, monitor=monitor)
+    entry = hybrid_sample([gpu_row(game, RTX, 60)], game, monitor=monitor)
+    assert entry["render_adapter"] == RTX
+
+
 def test_slow_counters_are_awaited_once(monkeypatch):
     waits = []
 

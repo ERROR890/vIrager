@@ -306,12 +306,40 @@ def isolate_children():
         del os.environ[name]
 
 
+def adapter_of(engine):
+    """The GPU of a GPU Engine counter, e.g. `luid_0x00000000_0x000142db` in
+    `luid_0x00000000_0x000142db_phys_0_eng_0_engtype_3D`; empty when the name has none."""
+    match = re.match(r"(luid_0x[0-9a-fA-F]+_0x[0-9a-fA-F]+)_", engine)
+    return match[1].lower() if match else ""
+
+
+def render_adapter_of(game_load, current):
+    """The game's GPU after one sample: the GPU of the game's busiest engine, `game_load`
+    keyed by GPU (3D engines when any is busy). Without a single busiest GPU (no load,
+    or a tie) the current choice stays, and a known GPU gives way only to another that
+    carries at least `LoadMonitor.RENDER_SWITCH_PERCENT` of the game's load."""
+    if not game_load:
+        return current
+    top = max(game_load.values())
+    busiest = [adapter for adapter, value in game_load.items() if value == top]
+    if len(busiest) != 1:
+        return current
+    if current is None or busiest[0] == current or top >= LoadMonitor.RENDER_SWITCH_PERCENT:
+        return busiest[0]
+    return current
+
+
 class LoadMonitor:
     # Windows can take long to start its counters the first time after a boot.
     FIRST_SAMPLE_SECONDS = 60
     SAMPLE_SECONDS = 12
     STARTUP_SAMPLE_SECONDS = 300
+    # The game's own load on another GPU before this one takes over as its GPU, so a
+    # moment when its GPU idles does not move the render adapter to the display GPU.
+    RENDER_SWITCH_PERCENT = 10
     started = False
+    # The GPU the game renders on, once one sample identified it; kept across samples.
+    render_adapter = None
 
     def __init__(self, log_file, errors):
         self.process = subprocess.Popen(
@@ -359,18 +387,44 @@ class LoadMonitor:
         cpu = sum(row["PercentProcessorTime"] for row in processes) / (os.cpu_count() or 1)
         engines = Counter()
         gpu_processes = Counter()
+        game_adapters = Counter()
+        game_3d = Counter()
         invalid_gpu_counters = 0
         for row in data["gpu"]:
             match = re.fullmatch(r"pid_(\d+)_(.+)", row["Name"])
-            if match and int(match[1]) not in excluded:
-                pid, engine = match.groups()
-                value = row["UtilizationPercentage"]
+            if not match:
+                continue
+            pid, engine = match.groups()
+            value = row["UtilizationPercentage"]
+            adapter = adapter_of(engine)
+            # Only a recognized GPU with load identifies the game's GPU: an idle second or a
+            # name without a LUID says nothing about it.
+            if int(pid) in exclude and adapter and 0 < value <= 100:
+                kind = game_3d if engine.endswith("_engtype_3D") else game_adapters
+                kind[adapter] = max(kind[adapter], value)
+            if int(pid) not in excluded:
                 if not 0 <= value <= 100:
                     invalid_gpu_counters += 1
                     continue
                 engines[engine] += value
                 gpu_processes[pid] = max(gpu_processes[pid], value)
-        gpu = max(engines.values(), default=0)
+        # On hybrid laptops the display hangs off another GPU, and the compositor (dwm)
+        # copies each of the game's frames there: load the game itself causes, which does
+        # not compete with it. Only the GPU the game renders on counts, once it is known.
+        self.render_adapter = render_adapter_of(game_3d or game_adapters, self.render_adapter)
+        render_adapter = self.render_adapter
+        # An engine without a recognized LUID could be on the game's GPU: it counts.
+        on_render_adapter = [
+            value
+            for engine, value in engines.items()
+            if render_adapter is None or adapter_of(engine) in (render_adapter, "")
+        ]
+        other_adapters = [
+            value
+            for engine, value in engines.items()
+            if render_adapter is not None and adapter_of(engine) not in (render_adapter, "")
+        ]
+        gpu = max(on_render_adapter, default=0)
         overloaded = cpu > args.max_background_cpu or gpu > args.max_background_gpu
         entry = {
             "qpc_ns": timestamp,
@@ -378,6 +432,8 @@ class LoadMonitor:
             "overloaded": overloaded,
             "background_cpu_percent": cpu,
             "background_gpu_busiest_engine_percent": gpu,
+            "background_gpu_other_adapters_percent": max(other_adapters, default=0),
+            "render_adapter": render_adapter,
             "invalid_gpu_counters": invalid_gpu_counters,
             "top_cpu": sorted(processes, key=lambda row: row["PercentProcessorTime"], reverse=True)[
                 :5
