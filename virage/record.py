@@ -1,4 +1,8 @@
-"""Run a local benchmark and record raw frame data, load and external metrics."""
+"""Run a local benchmark and record raw frame data, load and external metrics.
+
+Modified on 2026-12-23 for Dora Bench (0.7.3+dora.2): passes that go on after a
+disturbance, and the version in run.json. See CHANGES-DORA.md.
+"""
 
 import argparse
 import csv
@@ -20,6 +24,7 @@ from itertools import pairwise
 from pathlib import Path
 from uuid import uuid4
 
+from virage import TAG, UPSTREAM, __version__
 from virage.inject import inject, pe_identity, title_code_running
 from virage.track_config import camera_path_csv, read_track
 
@@ -142,6 +147,25 @@ EXIT_CODES = {
 }
 
 
+# What a run tolerates. A flight only ends when the game exits or stands still; anything else that
+# lasts `sustained` seconds marks the pass `contaminated`, and the flight goes on. Upstream VIrage
+# 0.7.3 ends the flight after about a second off its course, and one busy load sample marks a pass.
+LIMITS = {
+    "idle_timeout": 60,
+    "max_background_cpu": 25,
+    "max_background_gpu": 30,
+    "sustained": 5,
+    "stall": 20,
+    "pass_margin": 30,
+    # Seconds without load counters.
+    "load_silence": 30,
+    # How much longer virage.dll may make a pass by slowing the camera down (flight.rs).
+    "max_slowdown": 20,
+}
+# A disturbance this long is written to the pass; `sustained` decides whether it still counts.
+REPORTED_SECONDS = 1
+
+
 class RunFailure(RuntimeError):
     """A failure with a stable code; `details` are added to `run.json` `failure`."""
 
@@ -210,6 +234,7 @@ def summarize_intervals(intervals):
         "frametime_p50_ms": percentile(0.50),
         "frametime_p95_ms": percentile(0.95),
         "frametime_p99_ms": percentile(0.99),
+        "frametime_max_ms": samples[-1],
     }
 
 
@@ -309,7 +334,6 @@ def isolate_children():
 class LoadMonitor:
     # Windows can take long to start its counters the first time after a boot.
     FIRST_SAMPLE_SECONDS = 60
-    SAMPLE_SECONDS = 12
     STARTUP_SAMPLE_SECONDS = 300
     started = False
 
@@ -330,6 +354,7 @@ class LoadMonitor:
         )
         self.rows = queue.Queue()
         self.log_file = log_file
+        self.last_row = time.monotonic()
         threading.Thread(target=self.read, daemon=True).start()
 
     def read(self):
@@ -338,20 +363,29 @@ class LoadMonitor:
                 self.rows.put((time.perf_counter_ns(), row))
         self.rows.put(None)
 
-    def sample(self, phase, args, *exclude):
+    def sample(self, phase, args, *exclude, wait=None):
+        """The next load sample. With `wait`, None when there is none within that many seconds,
+        so that the caller can look at the game in the meantime."""
         excluded = {os.getpid(), self.process.pid, *exclude}
         if phase == "startup":
             timeout = self.STARTUP_SAMPLE_SECONDS
         elif self.started:
-            timeout = self.SAMPLE_SECONDS
+            timeout = LIMITS["load_silence"]
         else:
             timeout = self.FIRST_SAMPLE_SECONDS
+        # A flight goes on without load counters: its passes are marked.
+        needed = phase != "capture"
         try:
-            received = self.rows.get(timeout=timeout)
+            received = self.rows.get(timeout=timeout if wait is None else wait)
         except queue.Empty as error:
+            if wait is not None and (not needed or time.monotonic() - self.last_row < timeout):
+                return None
             raise RunFailure("tooling", "Windows load counters stopped responding") from error
         if received is None:
+            if not needed:
+                return None
             raise RunFailure("tooling", "Windows load counters unavailable; see load.stderr.log")
+        self.last_row = time.monotonic()
         self.started = True
         timestamp, line = received
         data = json.loads(line)
@@ -462,6 +496,108 @@ def pass_windows(entry, end):
     ]
 
 
+def longest_overload(samples, begin, end):
+    """Seconds of the longest unbroken background load between two QPC times. A sample stands for
+    the time since the one before it; a single one is a spike, whatever that time."""
+    longest = count = 0
+    start = previous = begin
+    for sample in samples:
+        time_ns = sample["qpc_ns"]
+        if not begin <= time_ns < end:
+            continue
+        if sample["overloaded"]:
+            if count == 0:
+                start = previous
+            count += 1
+            if count > 1:
+                longest = max(longest, time_ns - start)
+        else:
+            count = 0
+        previous = time_ns
+    return longest / 1e9
+
+
+def camera_disturbances(entry, end, sustained):
+    """Each time the rendered view left the route, from virage.dll's `disturbed` events. Together
+    they count as one: a view that keeps standing still is not the same flight."""
+    found = []
+    for event in entry.get("camera_events", []):
+        if event["name"] == "camera_slowdown":
+            continue
+        if event["name"] == "camera_off_route":
+            start = event_time(event) - round(event["seconds"] * 1e9)
+            found.append(
+                {
+                    "cause": "camera_off_route",
+                    "seconds": (end - start) / 1e9,
+                    "at_seconds": (start - entry["capture_start_qpc_ns"]) / 1e9,
+                    "recovery_attempts": 0,
+                    "recovered": False,
+                }
+            )
+        elif found:
+            found[-1]["recovery_attempts"] = event["attempt"]
+            if event["name"] == "camera_back":
+                found[-1].update(seconds=event["seconds"], recovered=True)
+    contaminates = sum(item["seconds"] for item in found) >= sustained
+    return [{**item, "contaminates": contaminates} for item in found]
+
+
+def camera_slowdown(entry):
+    """How far the camera flew below its normal pace in a pass, all stretches together."""
+    events = [e for e in entry.get("camera_events", []) if e["name"] == "camera_slowdown"]
+    return {
+        "count": len(events),
+        "added_seconds": round(sum(event["seconds"] for event in events), 3),
+        "slowed_seconds": round(sum(event["slowed_seconds"] for event in events), 3),
+        "min_pace": min((event["min_pace"] for event in events), default=1),
+        "max_route_error_m": max((event["route_error_m"] for event in events), default=0),
+    }
+
+
+def pass_disturbances(entry, end, deviation, samples):
+    """What disturbed a finished pass, the frames aside."""
+    sustained = LIMITS["sustained"]
+    begin = entry["capture_start_qpc_ns"]
+    found = camera_disturbances(entry, end, sustained)
+    slowed = camera_slowdown(entry)["added_seconds"]
+    if slowed > REPORTED_SECONDS:
+        found.append(
+            {"cause": "camera_slowdown", "seconds": slowed, "contaminates": slowed >= sustained}
+        )
+    if deviation > REPORTED_SECONDS:
+        found.append(
+            {
+                "cause": "phase_timing",
+                "seconds": deviation,
+                "contaminates": deviation >= sustained,
+            }
+        )
+    load = longest_overload(samples, begin, end)
+    if load >= sustained:
+        found.append({"cause": "background_load", "seconds": load, "contaminates": True})
+    times = [begin, *(s["qpc_ns"] for s in samples if begin <= s["qpc_ns"] < end), end]
+    silence = max(b - a for a, b in pairwise(times)) / 1e9
+    if silence >= LIMITS["load_silence"]:
+        found.append({"cause": "load_unknown", "seconds": silence, "contaminates": True})
+    return found
+
+
+def mark_frame_gaps(report, sustained):
+    """Adds the longest time without a frame to each finished pass, once frames.csv is read."""
+    for entry in report["passes"]:
+        gap = (entry.get("summary") or {}).get("frametime_max_ms", 0) / 1000
+        if entry["status"] not in {"complete", "contaminated"} or gap < REPORTED_SECONDS:
+            continue
+        entry["disturbances"].append(
+            {"cause": "frame_gap", "seconds": gap, "contaminates": gap >= sustained}
+        )
+        if gap >= sustained:
+            entry["status"] = "contaminated"
+            if report["status"] == "complete":
+                report["status"] = "contaminated"
+
+
 def nudge_camera(run):
     """A short right-stick tap left then right (J, L): input the game counts as the player's."""
     with (run / "flight-input.txt").open("a", encoding="ascii") as keys:
@@ -506,6 +642,7 @@ def wait_for_scenario(game, run, args, passes, monitor, report):
     events = report["scenario"]["events"]
     entries = report["passes"]
     current = None
+    seen = 0
     samples = []
     frame_bytes = 0
     last_frame_change = time.monotonic()
@@ -542,10 +679,26 @@ def wait_for_scenario(game, run, args, passes, monitor, report):
         exited = game.poll() is not None
         if event_file.is_file():
             lines = event_file.read_text(encoding="utf-8").rpartition("\n")[0].splitlines()
-            for line in lines[len(events) :]:
+            for line in lines[seen:]:
+                seen += 1
                 event = json.loads(line)
                 kind, name = event["event"], event["name"]
                 timestamp = event_time(event)
+                if kind == "disturbed" and current is not None:
+                    # Not a step of the flight, which goes on.
+                    entries[current].setdefault("camera_events", []).append(event)
+                    detail = (
+                        f"for {event['slowed_seconds']:.1f} s, lowest pace "
+                        f"{event['min_pace']:.0%}, {event['seconds']:.1f} s added"
+                        if name == "camera_slowdown"
+                        else f"after {event['seconds']:.1f} s, attempt {event['attempt']}"
+                    )
+                    print(
+                        f"{args.scenario.capitalize()}: pass {current + 1}/{len(passes)} "
+                        f"{kind} {name} {detail}",
+                        flush=True,
+                    )
+                    continue
                 if kind == "error":
                     events.append(event)
                     if current is not None:
@@ -583,7 +736,12 @@ def wait_for_scenario(game, run, args, passes, monitor, report):
                     report.setdefault("capture_start_qpc_ns", timestamp)
                     report["status"] = "recording"
                     last_frame_change = time.monotonic()
-                    deadline = last_frame_change + settings.seconds + 12
+                    deadline = (
+                        last_frame_change
+                        + settings.seconds
+                        + LIMITS["pass_margin"]
+                        + LIMITS["max_slowdown"]
+                    )
                     waiting_for = f"pass {current + 1} to finish"
                 if (kind, name) == ("finish", "flyover"):
                     entry = entries[current]
@@ -591,19 +749,13 @@ def wait_for_scenario(game, run, args, passes, monitor, report):
                     report["capture_end_qpc_ns"] = timestamp
                     windows = pass_windows(entry, timestamp)
                     expected_seconds = passes[current].seconds / len(windows)
-                    if any(
-                        abs((finish - begin) / 1e9 - expected_seconds) > 1
+                    deviation = max(
+                        abs((finish - begin) / 1e9 - expected_seconds)
                         for _, begin, finish in windows
-                    ):
-                        raise RunFailure(
-                            "scenario_mismatch",
-                            f"Pass {current + 1}: phase duration outside the 1 s tolerance",
-                        )
-                    begin = entry["capture_start_qpc_ns"]
-                    disturbed = any(
-                        sample["overloaded"] and begin <= sample["qpc_ns"] < timestamp
-                        for sample in samples
                     )
+                    entry["camera_slowdown"] = camera_slowdown(entry)
+                    entry["disturbances"] = pass_disturbances(entry, timestamp, deviation, samples)
+                    disturbed = any(item["contaminates"] for item in entry["disturbances"])
                     entry["status"] = "contaminated" if disturbed else "complete"
                     deadline = time.monotonic() + PASS_TRANSITION_SECONDS
                     last = current + 1 == len(passes)
@@ -642,7 +794,7 @@ def wait_for_scenario(game, run, args, passes, monitor, report):
             if current_bytes != frame_bytes:
                 frame_bytes = current_bytes
                 last_frame_change = now
-            elif now - last_frame_change >= 12:
+            elif now - last_frame_change >= LIMITS["stall"]:
                 if passes[current].flight_trace:
                     report["hang_dump"] = write_hang_dump(game.pid, run / "flight-hang.dmp")
                     if "file" in report["hang_dump"]:
@@ -652,9 +804,12 @@ def wait_for_scenario(game, run, args, passes, monitor, report):
                                 game.pid, run / "flight-hang-followup.dmp"
                             )
                 raise RunFailure(
-                    "frames_stalled", f"No frames presented for 12 s during {args.scenario}"
+                    "frames_stalled",
+                    f"No frames presented for {LIMITS['stall']} s during {args.scenario}",
                 )
-        samples.append(monitor.sample(phase, args, game.pid))
+        # At most a second: an exit of the game must not wait for the load counters.
+        if sample := monitor.sample(phase, args, game.pid, wait=1):
+            samples.append(sample)
     raise RunFailure(
         "scenario_timeout" if "capture_start_qpc_ns" in report else "startup_timeout",
         f"{args.scenario.capitalize()} timed out waiting for {waiting_for}; "
@@ -892,7 +1047,12 @@ def record(args, passes):
         "executable_sha256": executable_digest,
         "victory_sha256": executable_digest,
         "virage_dll_sha256": digest(boot_dll),
+        "virage_version": __version__,
+        "virage_tag": TAG,
+        "virage_upstream": UPSTREAM,
     }
+    if (manifest := ROOT / "manifest.json").is_file():
+        build["virage_commit"] = json.loads(manifest.read_text(encoding="utf-8"))["commit"]
     title_settings = args.title_settings.resolve(strict=True) if args.title_settings else None
     if title_settings and not title_settings_files(title_settings):
         raise ValueError(f"--title-settings: no game or profile settings in {title_settings}")
@@ -931,6 +1091,12 @@ def record(args, passes):
         "limits": {
             "background_cpu_percent": args.max_background_cpu,
             "background_gpu_engine_percent": args.max_background_gpu,
+            "sustained_seconds": LIMITS["sustained"],
+            "stall_seconds": LIMITS["stall"],
+            "pass_margin_seconds": LIMITS["pass_margin"],
+            "load_silence_seconds": LIMITS["load_silence"],
+            # Only there when the camera slows down in a hitch: VIrage 0.7.3 never does.
+            "max_slowdown_seconds": LIMITS["max_slowdown"],
         },
         "frame_source": "virage.dll DXGI Present/Present1 vtable, dominant swap chain",
         "launch": {
@@ -1127,6 +1293,8 @@ def record(args, passes):
                     report["failure"]["pass"] = entry["index"]
                 if "capture_start_qpc_ns" in entry:
                     entry["capture_end_qpc_ns"] = stopped
+                    entry["camera_slowdown"] = camera_slowdown(entry)
+                    entry["disturbances"] = camera_disturbances(entry, stopped, LIMITS["sustained"])
         if wpr_instance:
             trace = run / "diagnostics.etl"
             try:
@@ -1159,6 +1327,7 @@ def record(args, passes):
                         if pass_summary := summary["passes"].get(entry["index"]):
                             entry["summary"] = pass_summary
                     del summary["passes"]
+                    mark_frame_gaps(report, LIMITS["sustained"])
                     finished = [entry for entry in report["passes"] if "summary" in entry]
                     if len(finished) == len(report["passes"]) and all(
                         entry["status"] in {"complete", "contaminated"} for entry in finished
@@ -1208,7 +1377,7 @@ def record(args, passes):
 def main():
     if PACKAGED:
         isolate_children()
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
         "--executable",
         "--victory",
@@ -1294,21 +1463,22 @@ def main():
     parser.add_argument(
         "--idle-timeout",
         type=int,
-        default=30,
+        default=LIMITS["idle_timeout"],
         help="Seconds to wait for the PC to be idle before launching",
     )
     parser.add_argument(
         "--max-background-cpu",
         type=float,
-        default=15,
+        default=LIMITS["max_background_cpu"],
         help="Highest total CPU %% from other programs before and during the run",
     )
     parser.add_argument(
         "--max-background-gpu",
         type=float,
-        default=20,
+        default=LIMITS["max_background_gpu"],
         help="Highest busiest-GPU-engine %% from other programs before and during the run",
     )
+    parser.add_argument("--version", action="version", version=f"VIrage {__version__}")
     args = parser.parse_args()
     if args.track is None and not args.scout:
         parser.error("the following arguments are required: --track")

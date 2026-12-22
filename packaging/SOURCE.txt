@@ -1,4 +1,5 @@
-Sources of VIrage @VERSION@
+Sources of VIrage @VERSION@, a version of VIrage @UPSTREAM@ modified for Dora Bench from
+2026-12-23 on (virage\CHANGES-DORA.md). The original: https://github.com/VIrage-bench/VIrage
 
 virage\          VIrage: the runner (Python), virage.dll (Rust, crates\virage) and the
                  scripts that build the release

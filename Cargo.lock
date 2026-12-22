@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "virage"
-version = "0.7.3"
+version = "0.7.3+dora.2"
 dependencies = [
  "windows-sys",
 ]

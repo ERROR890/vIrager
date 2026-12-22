@@ -13,6 +13,7 @@ import tomllib
 from pathlib import Path
 
 from prepare_tools import prepare
+from virage import TAG, UPSTREAM
 from virage.track_config import read_track
 
 ROOT = Path(__file__).resolve().parent
@@ -56,7 +57,8 @@ def package(output):
     version = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"][
         "version"
     ]
-    name = f"virage-v{version}"
+    # GitHub changes a "+" in the name of a release file.
+    name = f"virage-v{version.replace('+', '-')}"
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output, prefix="package-") as temporary:
         work = Path(temporary)
@@ -79,7 +81,9 @@ def package(output):
         shutil.copytree(work / "tools", app / "tools")
         shutil.copytree(ROOT / "tracks", app / "tracks")
         shutil.copy2(ROOT / "sample-load.ps1", app)
-        fill("README.txt", app / "README.txt", VERSION=version)
+        fill("README.txt", app / "README.txt", VERSION=version, TAG=TAG, UPSTREAM=UPSTREAM)
+        shutil.copy2(ROOT / "CHANGES-DORA.md", app)
+        shutil.copy2(ROOT / "CREDITS.md", app)
         copy_licenses(app / "licenses")
         manifest = {
             "schema": 1,
@@ -115,7 +119,7 @@ def package(output):
                 target = sources / "virage" / file
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(ROOT / file, target)
-        fill("SOURCE.txt", sources / "README.txt", VERSION=version)
+        fill("SOURCE.txt", sources / "README.txt", VERSION=version, UPSTREAM=UPSTREAM)
 
         archives = [
             Path(shutil.make_archive(output / folder.name, "zip", work, folder.name))

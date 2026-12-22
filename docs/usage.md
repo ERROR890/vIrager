@@ -97,9 +97,9 @@ Set port options through its environment, `--arg=VALUE` or `--victory-arg=VALUE`
 | `--no-inject` | off | Do not load `virage.dll` into the port from the runner; rely on the port's DLL list or `--mods-dir`. (`--inject`, from 0.6, is now the default and still accepted.) |
 | `--scout` | off | Start the game with the route scout instead of a benchmark, to write a track by playing. See [Author a zone by playing](scenarios.md#author-a-zone-by-playing). |
 | `--startup-timeout SECONDS` | 300 | Time allowed to reach the first flight event. |
-| `--idle-timeout SECONDS` | 30 | Time allowed for the PC to become idle before the launch. |
-| `--max-background-cpu PERCENT` | 15 | Total CPU from other programs above which the run waits, or is marked `contaminated` if it happens during the capture. |
-| `--max-background-gpu PERCENT` | 20 | The same for the busiest GPU engine outside the port. |
+| `--idle-timeout SECONDS` | 60 | Time allowed for the PC to become idle before the launch. |
+| `--max-background-cpu PERCENT` | 25 | Total CPU from other programs above which the run waits, or is marked `contaminated` if it lasts 5 s or more during the capture. |
+| `--max-background-gpu PERCENT` | 30 | The same for the busiest GPU engine outside the port. |
 | `--wpr` | off | Record a Windows diagnostic trace (administrator terminal). See [Diagnose a flyover freeze](development.md#diagnose-a-flyover-freeze). |
 
 ## Environment variables
@@ -152,7 +152,7 @@ uv run --locked python record.py --track virage-reference `
     --mods-dir "$env:LOCALAPPDATA\darner\mods"
 ~~~
 
-The runner waits for two background-load samples below the limits. A breach during capture marks the run `contaminated`. Defaults are 15% total CPU and 20% for the busiest GPU engine outside Victory. Adjust them with `--max-background-cpu` and `--max-background-gpu`.
+The runner waits for two background-load samples below the limits. A breach of 5 s or more during capture marks the run `contaminated`. Defaults are 25% total CPU and 30% for the busiest GPU engine outside Victory. Adjust them with `--max-background-cpu` and `--max-background-gpu`.
 
 Use `--wpr` from an administrator terminal to [capture a Windows diagnostic trace](development.md#diagnose-a-flyover-freeze).
 

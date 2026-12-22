@@ -8,7 +8,7 @@ directory under `runs/`.
 | `run.json` | Executable and `virage.dll` hashes, title-settings hash, track and hash, status, overall summary, and `passes`: each pass's settings, events, QPC window, status and summary |
 | `frames.csv` | Presentation intervals inside the passes, with `pass` and `phase` columns |
 | `presents.csv` | Raw timestamps of presentation calls observed since launch |
-| `p<pass>-flight-camera.csv` | Rendered view position, route error and heading error, once a second, per pass |
+| `p<pass>-flight-camera.csv` | Rendered view position, route error, heading error and time along the route, once a second, per pass |
 | `diagnostics.etl` | Windows Performance Recorder trace when the run uses `--wpr` |
 | `metrics/*.jsonl` | Raw [external collector](collectors.md) samples |
 | `load.jsonl` | Background CPU/GPU usage and top processes |
@@ -26,7 +26,7 @@ A run's status is `complete` only when every pass is. A failed run keeps the
 results of the passes that finished before the failure. Compare runs only when
 their `track.sha256` matches.
 
-Compare `complete` runs with the same scene, settings and equivalent initial state. `contaminated` indicates excessive background load. Use `failed` and `cancelled` reports for diagnostics. Filter per-sample data using each pass's half-open QPC interval
+Compare `complete` runs with the same scene, settings and equivalent initial state. `contaminated` indicates a disturbance of 5 s or more, such as excessive background load or a freeze (`passes[].disturbances`). Use `failed` and `cancelled` reports for diagnostics. Filter per-sample data using each pass's half-open QPC interval
 `[capture_start_qpc_ns, capture_end_qpc_ns)` in `run.json` `passes`.
 
 Exclude runs with `diagnostic: true` from performance comparisons.

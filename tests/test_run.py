@@ -27,7 +27,7 @@ class FakeMonitor:
     def wait_for_idle(self, args):
         pass
 
-    def sample(self, phase, args, *exclude):
+    def sample(self, phase, args, *exclude, wait=None):
         if self.interrupt:
             raise KeyboardInterrupt
         time.sleep(0.02)
@@ -152,6 +152,7 @@ def test_scout_opens_the_game_until_it_closes(launch):
 
 def test_background_load_contaminates_the_run(launch, monkeypatch):
     monkeypatch.setattr(FakeMonitor, "overloaded", True)
+    monkeypatch.setitem(record.LIMITS, "sustained", 0.2)
     code, report = launch("loaded")
     assert (code, report["status"]) == (3, "contaminated"), report.get("reason")
 
@@ -184,6 +185,142 @@ def test_frozen_game(launch, monkeypatch):
     speed_up_timeouts(monkeypatch, 10)
     code, report = launch("stall")
     assert (code, report["failure"]["code"]) == (14, "frames_stalled"), report["reason"]
+    assert "20 s" in report["reason"]
+
+
+def test_the_tolerant_limits_are_built_in(launch):
+    code, report = launch("complete")
+    assert (code, report["status"]) == (0, "complete"), report.get("reason")
+    assert "BENCHMARK_PROFILE" not in launch.environments[-1]
+    build, limits = report["build"], report["limits"]
+    assert (build["virage_version"], build["virage_tag"]) == ("0.7.3+dora.2", "v0.7.3-dora.2")
+    assert build["virage_upstream"] == "0.7.3" and "virage_profile" not in build
+    assert (limits["background_cpu_percent"], limits["background_gpu_engine_percent"]) == (25, 30)
+    assert (limits["sustained_seconds"], limits["stall_seconds"]) == (5, 20)
+    assert (limits["pass_margin_seconds"], limits["max_slowdown_seconds"]) == (30, 20)
+    for entry in report["passes"]:
+        assert entry["disturbances"] == []
+        assert entry["camera_slowdown"]["count"] == entry["camera_slowdown"]["added_seconds"] == 0
+        assert entry["camera_slowdown"]["min_pace"] == 1
+
+
+def test_there_is_no_profile_to_choose(launch):
+    with pytest.raises(SystemExit):
+        launch("complete", "--profile", "strict")
+
+
+@pytest.mark.parametrize(
+    ("mode", "status", "added", "pace"),
+    [("slowed", "complete", 3, 0.3), ("slowed_long", "contaminated", 6, 0.1)],
+)
+def test_a_slower_camera_is_recorded(launch, mode, status, added, pace):
+    _, report = launch(mode)
+    assert report["status"] == status, report.get("reason")
+    for entry in report["passes"]:
+        slowdown = entry["camera_slowdown"]
+        assert slowdown["added_seconds"] == added and slowdown["slowed_seconds"] == added / 1.5 * 2
+        assert slowdown["min_pace"] == pytest.approx(pace)
+        assert slowdown["max_route_error_m"] == 4.5
+        [found] = entry["disturbances"]
+        assert (found["cause"], found["seconds"]) == ("camera_slowdown", added)
+
+
+def test_the_dll_and_the_runner_agree_on_the_longest_slowdown():
+    flight = (record.ROOT / "crates/virage/src/flight.rs").read_text(encoding="utf-8")
+    assert f"MAX_SLOWDOWN_SECONDS: f64 = {record.LIMITS['max_slowdown']}.0;" in flight
+
+
+def test_explicit_limits_win_over_the_built_in_ones(launch):
+    _, report = launch("complete", "--max-background-cpu", "40")
+    assert report["limits"]["background_cpu_percent"] == 40
+
+
+@pytest.mark.parametrize(
+    ("mode", "status", "seconds", "recovered"),
+    [("camera_lost", "contaminated", 7, False), ("camera_back", "complete", 1.5, True)],
+)
+def test_the_flight_goes_on_without_the_camera(launch, mode, status, seconds, recovered):
+    _, report = launch(mode)
+    assert report["status"] == status, report.get("reason")
+    for entry in report["passes"]:
+        assert entry["status"] == status
+        [loss] = entry["disturbances"]
+        assert loss["cause"] == "camera_off_route" and loss["recovered"] is recovered
+        assert loss["seconds"] == pytest.approx(seconds, abs=0.01)
+        assert loss["at_seconds"] == pytest.approx(1, abs=0.01)
+        assert loss["recovery_attempts"] == 1
+        assert loss["contaminates"] is not recovered
+    assert report["summary"]["fps_mean"] == pytest.approx(100, rel=0.01)
+
+
+@pytest.mark.parametrize(
+    ("mode", "status", "seconds"), [("hitch", "complete", 3), ("freeze", "contaminated", 6)]
+)
+def test_the_flight_goes_on_after_a_freeze(launch, mode, status, seconds):
+    _, report = launch(mode)
+    assert report["status"] == status, report.get("reason")
+    for entry in report["passes"]:
+        assert entry["status"] == status
+        found = {item["cause"]: item["seconds"] for item in entry["disturbances"]}
+        assert found["phase_timing"] == pytest.approx(seconds, abs=0.1)
+        assert found["frame_gap"] == pytest.approx(seconds, abs=0.1)
+
+
+def test_the_flight_ends_at_once_when_the_game_exits(launch):
+    code, report = launch("crash")
+    assert (code, report["failure"]["code"]) == (13, "game_exited"), report["reason"]
+    assert [entry["status"] for entry in report["passes"]] == ["complete", "failed"]
+
+
+def busy(*overloaded, step=1.4):
+    """Load samples every `step` seconds from QPC 100 s on."""
+    return [
+        {"qpc_ns": round((100 + step * index) * 1e9), "overloaded": value}
+        for index, value in enumerate(overloaded, 1)
+    ]
+
+
+def test_only_sustained_background_load_counts():
+    begin, end = 100 * 10**9, 160 * 10**9
+    longest = lambda *samples: record.longest_overload(busy(*samples), begin, end)  # noqa: E731
+    assert longest(False, True, False, True, False) == 0, "single spikes"
+    assert longest(False, True, True, True, False) == pytest.approx(4.2)
+    assert longest(True, True, True, True) == pytest.approx(5.6)
+    # One late sample is a slow counter, not a long load.
+    assert record.longest_overload(busy(True, step=20), begin, end) == 0
+
+
+def test_a_pass_without_load_counters_is_marked():
+    entry = {"capture_start_qpc_ns": 100 * 10**9}
+    found = record.pass_disturbances(entry, 160 * 10**9, 0, busy(False))
+    assert [item["cause"] for item in found] == ["load_unknown"]
+    assert found[0]["seconds"] == pytest.approx(58.6)
+
+
+def test_waiting_for_the_load_counters_never_hides_the_game():
+    monitor = record.LoadMonitor.__new__(record.LoadMonitor)
+    monitor.process = SimpleNamespace(pid=0)
+    monitor.rows = record.queue.Queue()
+    monitor.started = True
+    monitor.last_row = time.monotonic()
+    args = SimpleNamespace()
+    assert monitor.sample("capture", args, wait=0.01) is None
+    # Not even when they stay silent, or end.
+    monitor.last_row -= 60
+    assert monitor.sample("capture", args, wait=0.01) is None
+    monitor.rows.put(None)
+    assert monitor.sample("capture", args, wait=0.01) is None
+
+
+def test_the_version_is_the_same_everywhere():
+    import tomllib
+
+    from virage import TAG, UPSTREAM, __version__
+
+    for file in ("pyproject.toml", "crates/virage/Cargo.toml"):
+        data = tomllib.loads((record.ROOT / file).read_text(encoding="utf-8"))
+        assert data.get("project", data.get("package"))["version"] == __version__
+    assert TAG == "v" + __version__.replace("+", "-") and __version__.startswith(UPSTREAM + "+")
 
 
 def test_game_that_never_starts_the_flight(launch):

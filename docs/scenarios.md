@@ -37,7 +37,8 @@ Set Z for the intended route altitude. Supply up to 14 intermediate points.
 hidden where the pass started, a scripted camera is placed on the route at
 every tick and the world streams around it (VIrage moves the streaming focus
 with it). The view moves by the average frame time, so the speed on screen
-stays steady when frame times vary. `step_ms` (50–1000) is accepted and
+stays steady when frame times vary. In a hitch it slows down
+(see [CHANGES-DORA.md](../CHANGES-DORA.md)). `step_ms` (50–1000) is accepted and
 ignored. Checks: view on the route (6 m during the flight, 2 m at
 checkpoints) and screen faded in. Telemetry: `p<pass>-flight-camera.csv`.
 
