@@ -5,6 +5,9 @@ VIrage is free software under the [GNU General Public License, version 3 or late
 of those releases keep it. Contributions received under the MIT License, such as
 Androtim's MiniXS support below, keep their credit here. It builds on the work below.
 
+This fork is VIrage 0.7.3 by The VIrage Team, modified for Dora Bench
+([CHANGES-DORA.md](CHANGES-DORA.md)).
+
 | Project | What VIrage takes from it | How |
 | --- | --- | --- |
 | [ScriptHook VI](https://github.com/modpapi/scripthook-vi) and its GTA VI NativeDB (CC BY 4.0) | The addresses and argument layouts of the game's script functions (natives); how its script tick and story-mode gate work | `crates/virage/src/natives.rs` and `scout.rs` call natives at addresses from its table, and `tick.rs` / `script.rs` follow its tick rules, rewritten in Rust. VIrage used ScriptHook VI itself until 0.6; since 0.7 none of its code is built or shipped |

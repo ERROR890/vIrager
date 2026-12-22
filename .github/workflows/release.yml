@@ -1,6 +1,6 @@
 # On a v* tag: run CI, then put the package it built and checked in a draft release.
-# A maintainer runs virage-reference in the game with that package, then publishes,
-# which also sends the wheel to PyPI (pypi.yml).
+# A maintainer runs virage-reference in the game with that package, then publishes.
+# This fork never publishes to PyPI: that project belongs to the VIrage team.
 name: Release
 
 on:
@@ -21,7 +21,7 @@ jobs:
       - name: Compare
         run: |
           version="$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
-          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+          if [ "$GITHUB_REF_NAME" != "v${version/+/-}" ]; then
             echo "::error::Tag $GITHUB_REF_NAME does not match version $version in pyproject.toml"
             exit 1
           fi

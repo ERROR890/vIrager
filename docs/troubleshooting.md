@@ -33,7 +33,7 @@ port, and a port that reads a DLL list (`VICTORY_LOAD_DLLS`, `KELVAROQ_LOAD_DLLS
 or `--load-dlls-env`) loads it even earlier. With a very fast port and
 `--no-inject`, give the port the DLL list.
 
-## The game stops presenting frames ("No frames presented for 12 s")
+## The game stops presenting frames ("No frames presented for 20 s")
 
 See [Diagnose a flyover freeze](development.md#diagnose-a-flyover-freeze).
 

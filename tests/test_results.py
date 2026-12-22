@@ -221,7 +221,7 @@ def test_slow_counters_are_awaited_once(monkeypatch):
     monitor.wait_for_idle(limits)
     with pytest.raises(record.RunFailure, match="stopped responding"):
         monitor.sample("capture", limits)
-    assert waits == [60, 12, 12]
+    assert waits == [60, 30, 30]
 
 
 def test_counters_get_longer_while_the_game_starts():
@@ -237,7 +237,7 @@ def test_counters_get_longer_while_the_game_starts():
     limits = Namespace(max_background_cpu=15, max_background_gpu=20)
     monitor.sample("startup", limits)
     monitor.sample("capture", limits)
-    assert waits == [300, 12]
+    assert waits == [300, 30]
 
 
 def test_exit_codes_match_the_documentation():

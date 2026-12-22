@@ -14,13 +14,13 @@ keeps its meaning once published; new causes get new numbers.
 | 0 | | Every pass completed |
 | 1 | `internal` | Failure without a more specific code; read `reason` |
 | 2 | `usage` | Invalid command line, track or local files. No run directory, so no `run.json` |
-| 3 | | `status` is `contaminated`: every pass finished, under too much background load |
+| 3 | | `status` is `contaminated`: every pass finished, but something disturbed at least one for 5 s or more (`passes[].disturbances`) |
 | 4 | `cancelled` | Interrupted by the operator |
 | 10 | `scenario_error` | `virage.dll` stopped the flight; `failure.event` is the [scenario error](#scenario-errors) |
 | 11 | `startup_timeout` | No flight started in time |
 | 12 | `scenario_timeout` | A flight had started, then an expected event did not arrive in time |
 | 13 | `game_exited` | The game process ended; `failure.game_exit_code` is its exit code |
-| 14 | `frames_stalled` | No frame presented for 12 s during a capture |
+| 14 | `frames_stalled` | No frame presented for 20 s during a capture |
 | 15 | `save_failed` | The port could not write a game save |
 | 16 | `host_busy` | Background load stayed above the limits before the launch |
 | 17 | `scenario_mismatch` | The events do not match the track: order, timing or start position |
@@ -41,7 +41,7 @@ per line, and applies these rules in order:
 | `{"event": "finish", "name": "session"}` | Success |
 | `{"event": "error", "name": …}` | The scenario stopped itself: see [Scenario errors](#scenario-errors). Nothing else follows |
 | Neither, and the game process ended | Crash, or closed from outside. Report the process exit code |
-| Neither, and no frame for 12 s | The game is frozen |
+| Neither, and no frame for 20 s | The game is frozen |
 | No `scenario.jsonl`, or it stays empty | The flight never started, or is still waiting for the player. `victory.log` has the `virage:` lines of `virage.dll`; another script hook loaded in the same game can keep it from starting |
 
 Keep your own timeout for each step: a scenario that is waiting writes nothing.
@@ -74,5 +74,4 @@ The `name` of an `error` event. Treat an unknown name as a failed scenario.
 | --- | --- |
 | `flight_position_mismatch` | The hidden character is not at the start of the pass |
 | `camera_telemetry_unavailable` | The flight telemetry file cannot be written |
-| `camera_not_on_route` | The rendered view stayed farther from where it was placed than the route covers in 0.25 s (at least 6 m; 12.5 m at 180 km/h) for a whole second, checked every second of the flight and at each quarter (a freeze alone does not count) |
 | `flight_clock_readback_mismatch` | The game clock is not the requested hour |

@@ -1,5 +1,10 @@
 VIrage @VERSION@ for Windows 10/11 x64
 
+THIS IS A MODIFIED VERSION of VIrage @UPSTREAM@, changed for Dora Bench from
+2026-12-23 on. It is not an official VIrage release: report problems with it to
+https://github.com/ERROR890/VIrage, not to the VIrage team. CHANGES-DORA.md lists
+the changes. The original is at https://github.com/VIrage-bench/VIrage.
+
 Reproducible in-game benchmarks. Nothing to install: no Python, Git or Visual
 Studio. You provide a port that runs the game and your own game files (Xbox
 1.0.2.1). No save is needed: every run starts a new game.
@@ -13,9 +18,9 @@ In PowerShell, from this folder:
 A full run takes about 11 minutes. Results go in runs\ in the current folder.
 .\virage.exe --help lists every option.
 
-Guides:  https://github.com/VIrage-bench/VIrage/tree/v@VERSION@/docs
-Sources: virage-v@VERSION@-source.zip, on the same release page:
-         https://github.com/VIrage-bench/VIrage/releases/tag/v@VERSION@
+Guides:  https://github.com/ERROR890/VIrage/tree/@TAG@/docs
+Sources: virage-@TAG@-source.zip, on the same release page:
+         https://github.com/ERROR890/VIrage/releases/tag/@TAG@
 
 LICENSES
 
@@ -29,6 +34,6 @@ licenses\ also holds the licenses of Python and the libraries included.
 VIrage is not affiliated with the game's publisher. No game files are included.
 
 The high-speed challenge: the last pass of virage-reference, fast-drive, crosses
-the map at 220 km/h. Some ports cannot stream the world that fast yet; the bench
-then stops with camera_not_on_route (exit 10). That is the port's limit, not a
-broken run. See https://github.com/VIrage-bench/VIrage/issues/85
+the map at 220 km/h. Some ports cannot stream the world that fast yet. The camera
+then slows down for a moment, and the pass is marked contaminated when that lasts
+5 seconds or more. That is the port's limit, not a broken run. See https://github.com/VIrage-bench/VIrage/issues/85

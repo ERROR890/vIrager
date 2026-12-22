@@ -5,6 +5,10 @@
 //! The idea of flying a scripted camera along the route, instead of steering the game's
 //! own camera, comes from GTAVI-Bench (https://github.com/Kiloutre/GTAVI-Bench); no
 //! GTAVI-Bench code is used.
+//!
+//! Modified on 2026-12-23 for Dora Bench (0.1.0+dora.1): a camera off the route no longer ends the
+//! flight. It is reported as `disturbed` events, and the script camera is switched on again. The
+//! camera also slows down while the game hitches or the rendered view falls behind.
 
 use std::f32::consts::PI;
 use std::fs::File;
@@ -18,6 +22,21 @@ const POSITION_TOLERANCE: f32 = 2.0;
 const ROUTE_TOLERANCE: f32 = 6.0;
 const CAMERA_PITCH: f32 = -0.12;
 const FIELD_OF_VIEW: f32 = 50.0;
+/// The rendered view may be off the route this long before it is reported.
+const OFF_ROUTE_SECONDS: f64 = 1.0;
+/// Time between two attempts to get the camera back.
+const RECOVERY_SECONDS: f64 = 2.0;
+/// The camera slows down from this distance between the placed and the rendered view on, and is
+/// at MIN_PACE at ROUTE_TOLERANCE. A healthy flight stays under 0.3 m, the fast drive included.
+const SLOWDOWN_DRIFT: f32 = ROUTE_TOLERANCE / 2.0;
+const MIN_PACE: f64 = 0.1;
+/// Longest step along the route in one tick, in seconds of flight, or three usual ticks in a game
+/// that is slow all the time.
+const SPIKE_SECONDS: f64 = 0.1;
+/// Time to get from a standstill back to the normal pace.
+const RESUME_SECONDS: f64 = 1.0;
+/// How much longer a pass may take because of slowdowns; `max_slowdown` in record.py is the same.
+const MAX_SLOWDOWN_SECONDS: f64 = 20.0;
 const UNSET_DENSITY: u64 = 1001;
 
 fn usable(p: Vec3) -> bool {
@@ -120,6 +139,38 @@ impl Events {
 
     fn emit(&self, event: &str, name: &str, p: Vec3) -> i64 {
         self.emit_full(event, name, p, -1, false, 0)
+    }
+
+    /// The pass goes on, but its numbers may not count: `seconds` is how long the view has been
+    /// off the route, `attempt` how often the camera was switched on again so far.
+    fn disturbed(&self, name: &str, p: Vec3, seconds: f64, error_m: f32, attempt: u32) {
+        self.emit_disturbed(name, p, seconds, error_m, &format!("\"attempt\":{attempt}"));
+    }
+
+    /// The camera flew slower than the clock: `seconds` is how much longer the pass takes for it.
+    fn slowed(&self, p: Vec3, slowdown: &Slowdown) {
+        let extra = format!(
+            "\"slowed_seconds\":{:.3},\"min_pace\":{:.3}",
+            slowdown.slowed, slowdown.min_pace
+        );
+        self.emit_disturbed("camera_slowdown", p, slowdown.added, slowdown.drift, &extra);
+    }
+
+    fn emit_disturbed(&self, name: &str, p: Vec3, seconds: f64, error_m: f32, extra: &str) {
+        let p = if usable(p) { p } else { Vec3::ZERO };
+        let error_m = if error_m.is_finite() { error_m } else { -1.0 };
+        let line = format!(
+            "{{\"event\":\"disturbed\",\"name\":\"{name}\",\"qpc_ticks\":{},\"qpc_hz\":{},\
+             \"position\":[{:.4},{:.4},{:.4}],\"seconds\":{seconds:.3},\
+             \"route_error_m\":{error_m:.2},{extra}}}\n",
+            qpc(),
+            self.frequency,
+            p.x,
+            p.y,
+            p.z
+        );
+        let _ = (&self.file).write_all(line.as_bytes());
+        let _ = (&self.file).flush();
     }
 
     fn since(&self, start: i64) -> f64 {
@@ -316,12 +367,182 @@ impl Camera {
         n::cam::render_script_cams(true);
         Ok(camera)
     }
+    /// Makes this the rendered camera again, in case the game took the view away.
+    fn recover(&self) {
+        n::cam::set_active(self.0, true);
+        n::cam::render_script_cams(true);
+    }
     fn turn(&self, heading: f32, pitch: f32) {
         n::cam::set_rot(self.0, Vec3::new(pitch, 0.0, heading), 2);
     }
     fn place(&self, position: Vec3, heading: f32, pitch: f32) {
         n::cam::set_coord(self.0, position);
         self.turn(heading, pitch);
+    }
+}
+
+/// How long the rendered view has been off the route, and what to do about it.
+#[derive(Default)]
+struct OffRoute {
+    since: Option<f64>,
+    next_attempt: f64,
+    attempts: u32,
+}
+
+#[derive(Debug, PartialEq)]
+enum Watch {
+    OnRoute,
+    /// Off the route, too short to report or between two attempts.
+    Waiting,
+    /// Switch the camera on again; the first attempt also reports the loss.
+    Recover {
+        seconds: f64,
+        attempt: u32,
+    },
+    /// On the route again after a reported loss.
+    Back {
+        seconds: f64,
+        attempts: u32,
+    },
+}
+
+impl OffRoute {
+    fn check(&mut self, elapsed: f64, on_route: bool) -> Watch {
+        if on_route {
+            let lost = std::mem::take(self);
+            return match lost.since {
+                Some(since) if lost.attempts > 0 => Watch::Back {
+                    seconds: elapsed - since,
+                    attempts: lost.attempts,
+                },
+                _ => Watch::OnRoute,
+            };
+        }
+        let seconds = elapsed - *self.since.get_or_insert(elapsed);
+        if seconds < OFF_ROUTE_SECONDS || seconds < self.next_attempt {
+            return Watch::Waiting;
+        }
+        self.attempts += 1;
+        self.next_attempt = seconds + RECOVERY_SECONDS;
+        Watch::Recover {
+            seconds,
+            attempt: self.attempts,
+        }
+    }
+}
+
+/// One stretch of the flight below the normal pace.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Slowdown {
+    /// Seconds the pass takes longer.
+    added: f64,
+    /// Seconds from the first slow tick to the normal pace.
+    slowed: f64,
+    min_pace: f64,
+    /// Largest distance between the placed and the rendered view, in metres.
+    drift: f32,
+}
+
+/// The time along the route. It is the clock's, except while the game hitches or the rendered
+/// view falls behind: then the camera takes shorter steps instead of jumping ahead, and the rest
+/// of the pass comes that much later. The camera never flies faster than its route to make up.
+struct Pace {
+    last: f64,
+    usual_tick: f64,
+    pace: f64,
+    added: f64,
+    current: Option<Slowdown>,
+}
+
+impl Pace {
+    fn new() -> Pace {
+        Pace {
+            last: 0.0,
+            usual_tick: 1.0 / 60.0,
+            pace: 1.0,
+            added: 0.0,
+            current: None,
+        }
+    }
+
+    /// The time along the route at `elapsed`, and the slowdown that ended with this tick. `drift`
+    /// is the distance between the rendered view and where the camera was placed.
+    fn advance(&mut self, elapsed: f64, drift: f32) -> (f64, Option<Slowdown>) {
+        let tick = (elapsed - self.last).max(0.0);
+        self.last = elapsed;
+        if self.added >= MAX_SLOWDOWN_SECONDS {
+            self.pace = 1.0;
+            return (elapsed - self.added, self.current.take());
+        }
+        let longest = SPIKE_SECONDS.max(3.0 * self.usual_tick);
+        self.usual_tick += (tick.min(longest) - self.usual_tick) * 0.05;
+        let behind = ((drift - SLOWDOWN_DRIFT) / (ROUTE_TOLERANCE - SLOWDOWN_DRIFT)) as f64;
+        let mut target = 1.0 - (1.0 - MIN_PACE) * behind.clamp(0.0, 1.0);
+        if tick > longest {
+            target = target.min((longest / tick).max(MIN_PACE));
+        }
+        self.pace = target.min(self.pace + tick.min(longest) / RESUME_SECONDS);
+        let step = (tick * self.pace).min(longest);
+        let lost = (tick - step).min(MAX_SLOWDOWN_SECONDS - self.added);
+        if lost <= 0.0 {
+            return (elapsed - self.added, self.current.take());
+        }
+        self.added += lost;
+        let slowdown = self.current.get_or_insert(Slowdown {
+            added: 0.0,
+            slowed: 0.0,
+            min_pace: 1.0,
+            drift: 0.0,
+        });
+        slowdown.added += lost;
+        slowdown.slowed += tick;
+        slowdown.min_pace = slowdown.min_pace.min(step / tick);
+        slowdown.drift = slowdown.drift.max(drift);
+        (elapsed - self.added, None)
+    }
+}
+
+/// A moment of a pass: on the clock and along the route, in seconds from the start of the flight.
+#[derive(Clone, Copy)]
+struct Now {
+    elapsed: f64,
+    route: f64,
+    pace: f64,
+}
+
+struct Timer<'a> {
+    events: &'a Events,
+    flight: i64,
+    pace: Pace,
+}
+
+impl Timer<'_> {
+    /// The time for the next place, after the camera was put at `placed` and before that at
+    /// `previous`. A rendered view that cannot be read counts as lost.
+    fn now(&mut self, placed: Vec3, previous: Vec3) -> Now {
+        let actual = n::cam::final_rendered_coord();
+        let drift = if usable(actual) && n::cam::is_screen_faded_in() {
+            distance(placed, actual).min(distance(previous, actual))
+        } else {
+            ROUTE_TOLERANCE
+        };
+        let elapsed = self.events.since(self.flight);
+        let (route, ended) = self.pace.advance(elapsed, drift);
+        if let Some(slowdown) = ended {
+            self.events.slowed(placed, &slowdown);
+        }
+        Now {
+            elapsed,
+            route,
+            pace: self.pace.pace,
+        }
+    }
+
+    /// Reports a slowdown that is still going on at the end of the pass.
+    fn finish(&mut self, at: Vec3) {
+        if let Some(slowdown) = self.pace.current.take() {
+            self.events.slowed(at, &slowdown);
+        }
     }
 }
 
@@ -670,8 +891,9 @@ fn run_pass(events: &Events, ped: Entity, anchor: Vec3, first: bool, pass: u64) 
         events.emit("error", "camera_telemetry_unavailable", Vec3::ZERO);
         return false;
     };
-    let _ = camera_log
-        .write_all(b"seconds,x,y,z,route_error_m,route_yaw_deg,camera_yaw,camera_yaw_error\n");
+    let _ = camera_log.write_all(
+        b"seconds,x,y,z,route_error_m,route_yaw_deg,camera_yaw,camera_yaw_error,route_seconds\n",
+    );
     let flight = events.emit_full(
         "phase",
         "flight",
@@ -682,9 +904,14 @@ fn run_pass(events: &Events, ped: Entity, anchor: Vec3, first: bool, pass: u64) 
     );
     let _frame_paced = FramePaced::on();
 
+    let mut timer = Timer {
+        events,
+        flight,
+        pace: Pace::new(),
+    };
     let mut camera_point = eye(flight_position(0.0));
     let mut previous_camera_point = camera_point;
-    let mut off_route_since = -1.0;
+    let mut off_route = OffRoute::default();
     let mut next_sample = 1.0;
     let place = |elapsed: f64, camera_point: &mut Vec3, previous: &mut Vec3| {
         let point = flight_position(elapsed / seconds_f);
@@ -702,46 +929,58 @@ fn run_pass(events: &Events, ped: Entity, anchor: Vec3, first: bool, pass: u64) 
         );
     };
     // The rendered camera against where it was placed (this place or the one before), once a
-    // second; off the route it is checked every 0.1 s and fails after a whole second.
-    let mut sample = |elapsed: f64,
+    // second; off the route it is checked every 0.1 s. After a whole second it is
+    // reported and switched on again; the runner decides from the `disturbed` events whether the
+    // pass still counts.
+    let mut sample = |now: Now,
                       next: &mut f64,
                       camera_point: Vec3,
                       previous: Vec3,
                       log: &mut File|
-     -> Option<Vec3> {
+     -> Vec3 {
+        let Now {
+            elapsed,
+            route,
+            pace,
+        } = now;
         let actual = n::cam::final_rendered_coord();
         let route_error = distance(camera_point, actual).min(distance(previous, actual));
         let tolerance = ROUTE_TOLERANCE.max(distance(
-            flight_position((elapsed - 0.25).max(0.0) / seconds_f),
-            flight_position(elapsed / seconds_f),
+            flight_position((route - 0.25 * pace).max(0.0) / seconds_f),
+            flight_position(route / seconds_f),
         ));
-        let heading = heading_at(elapsed).to_degrees();
+        let heading = heading_at(route).to_degrees();
         // The game reads rotations back in radians.
         let camera_heading = n::cam::final_rendered_rot(2).z.to_degrees();
         let camera_error = remainder(camera_heading - heading, 360.0).abs();
         let _ = writeln!(
             log,
-            "{elapsed:.3},{:.4},{:.4},{:.4},{route_error:.2},{heading:.2},{camera_heading:.2},{camera_error:.2}",
+            "{elapsed:.3},{:.4},{:.4},{:.4},{route_error:.2},{heading:.2},{camera_heading:.2},{camera_error:.2},{route:.3}",
             actual.x, actual.y, actual.z
         );
-        if n::cam::is_screen_faded_in() && usable(actual) && route_error <= tolerance {
-            off_route_since = -1.0;
-            *next = elapsed + 1.0;
-            return Some(actual);
+        let on_route = n::cam::is_screen_faded_in() && usable(actual) && route_error <= tolerance;
+        *next = elapsed + if on_route { 1.0 } else { 0.1 };
+        match off_route.check(elapsed, on_route) {
+            Watch::OnRoute | Watch::Waiting => {}
+            Watch::Recover { seconds, attempt } => {
+                if attempt == 1 {
+                    events.disturbed("camera_off_route", actual, seconds, route_error, 0);
+                }
+                cam.recover();
+                events.disturbed("camera_recovery", actual, seconds, route_error, attempt);
+                eprintln!(
+                    "virage: camera off the route for {seconds:.1} s ({route_error:.1} m), \
+                     recovery attempt {attempt}"
+                );
+            }
+            Watch::Back { seconds, attempts } => {
+                events.disturbed("camera_back", actual, seconds, route_error, attempts);
+                eprintln!(
+                    "virage: camera back on the route after {seconds:.1} s, {attempts} attempts"
+                );
+            }
         }
-        if off_route_since < 0.0 {
-            off_route_since = elapsed;
-        }
-        if elapsed - off_route_since < 1.0 {
-            *next = elapsed + 0.1;
-            return Some(actual);
-        }
-        events.emit(
-            "error",
-            "camera_not_on_route",
-            if usable(actual) { actual } else { Vec3::ZERO },
-        );
-        None
+        if usable(actual) { actual } else { Vec3::ZERO }
     };
 
     let mut expected_hour = hour as i32;
@@ -751,48 +990,40 @@ fn run_pass(events: &Events, ped: Entity, anchor: Vec3, first: bool, pass: u64) 
     let names = ["quarter", "half", "three_quarters"];
     for section in 1..=4 {
         let checkpoint = section as f64 * seconds_f / 4.0;
-        let mut elapsed = events.since(flight);
-        while elapsed < checkpoint {
+        let mut now = timer.now(camera_point, previous_camera_point);
+        while now.route < checkpoint {
             while next_change < hour_changes.len()
-                && elapsed * 1000.0 >= hour_changes[next_change].0 as f64
+                && now.route * 1000.0 >= hour_changes[next_change].0 as f64
             {
                 expected_hour = hour_changes[next_change].1;
                 n::clock::set_time(expected_hour, 0, 0);
                 hour_set = true;
                 next_change += 1;
             }
-            place(elapsed, &mut camera_point, &mut previous_camera_point);
-            if elapsed >= next_sample
-                && sample(
-                    elapsed,
+            place(now.route, &mut camera_point, &mut previous_camera_point);
+            if now.elapsed >= next_sample {
+                sample(
+                    now,
                     &mut next_sample,
                     camera_point,
                     previous_camera_point,
                     &mut camera_log,
-                )
-                .is_none()
-            {
-                return false;
+                );
             }
             next_tick();
-            elapsed = events.since(flight);
+            now = timer.now(camera_point, previous_camera_point);
         }
         // The camera keeps flying through the checkpoint: a frame without a new place shows as a stop.
-        place(
-            events.since(flight),
-            &mut camera_point,
-            &mut previous_camera_point,
-        );
+        now = timer.now(camera_point, previous_camera_point);
+        place(now.route, &mut camera_point, &mut previous_camera_point);
         next_tick();
-        let Some(actual) = sample(
-            events.since(flight),
+        let actual = sample(
+            timer.now(camera_point, previous_camera_point),
             &mut next_sample,
             camera_point,
             previous_camera_point,
             &mut camera_log,
-        ) else {
-            return false;
-        };
+        );
         if section == 2 && half_change {
             if hour_after_half != hour {
                 expected_hour = hour_after_half as i32;
@@ -803,11 +1034,8 @@ fn run_pass(events: &Events, ped: Entity, anchor: Vec3, first: bool, pass: u64) 
                 weather = weather_after_half;
                 n::misc::set_weather_type(weather);
             }
-            place(
-                events.since(flight),
-                &mut camera_point,
-                &mut previous_camera_point,
-            );
+            now = timer.now(camera_point, previous_camera_point);
+            place(now.route, &mut camera_point, &mut previous_camera_point);
             next_tick();
         }
         let current_hour = n::clock::hours();
@@ -832,6 +1060,7 @@ fn run_pass(events: &Events, ped: Entity, anchor: Vec3, first: bool, pass: u64) 
                 weather_readback(weather),
             );
         } else {
+            timer.finish(actual);
             events.emit_full(
                 "finish",
                 "flyover",
@@ -927,6 +1156,103 @@ mod tests {
             joaat("default_scripted_camera")
         );
         assert_eq!(joaat("a"), 0xCA2E9442);
+    }
+
+    #[test]
+    fn a_camera_off_the_route_is_reported_and_recovered() {
+        let mut watch = OffRoute::default();
+        assert_eq!(watch.check(10.0, true), Watch::OnRoute);
+        // A hitch under a second is not reported.
+        assert_eq!(watch.check(11.0, false), Watch::Waiting);
+        assert_eq!(watch.check(11.5, true), Watch::OnRoute);
+        assert_eq!(watch.check(20.0, false), Watch::Waiting);
+        let recover = |seconds, attempt| Watch::Recover { seconds, attempt };
+        assert_eq!(watch.check(21.0, false), recover(1.0, 1));
+        assert_eq!(watch.check(22.5, false), Watch::Waiting);
+        assert_eq!(watch.check(23.0, false), recover(3.0, 2));
+        assert_eq!(watch.check(90.0, false), recover(70.0, 3));
+        assert_eq!(
+            watch.check(91.0, true),
+            Watch::Back {
+                seconds: 71.0,
+                attempts: 3
+            }
+        );
+        // The next loss starts from zero.
+        assert_eq!(watch.check(100.0, false), Watch::Waiting);
+        assert_eq!(watch.check(101.0, false), recover(1.0, 1));
+    }
+
+    /// Flies `seconds` at 60 ticks a second from `clock` on; returns the last time on the route.
+    fn smooth(pace: &mut Pace, clock: &mut f64, seconds: f64, drift: f32) -> f64 {
+        let mut route = 0.0;
+        for _ in 0..(seconds * 60.0) as u32 {
+            *clock += 1.0 / 60.0;
+            route = pace.advance(*clock, drift).0;
+        }
+        route
+    }
+
+    #[test]
+    fn a_smooth_flight_keeps_the_pace_of_the_clock() {
+        let mut pace = Pace::new();
+        let mut clock = 0.0;
+        // Exactly: frames under 100 ms and a view less than 3 m behind change nothing.
+        for tick in [0.016, 0.022, 0.045, 0.099, 0.017].repeat(200) {
+            clock += tick;
+            assert_eq!(pace.advance(clock, 0.3), (clock, None));
+        }
+        // Nor does a game that always needs 150 ms, once the camera knows it.
+        for _ in 0..200 {
+            clock += 0.15;
+            pace.advance(clock, 0.0);
+        }
+        let added = pace.added;
+        clock += 0.15;
+        assert_eq!(pace.advance(clock, 0.0).0, clock - added);
+    }
+
+    #[test]
+    fn a_hitch_is_a_short_step_and_the_pace_comes_back_smoothly() {
+        let mut pace = Pace::new();
+        let mut clock = 0.0;
+        let before = smooth(&mut pace, &mut clock, 5.0, 0.0);
+        clock += 4.0;
+        let (after, _) = pace.advance(clock, 0.0);
+        assert!(after - before <= SPIKE_SECONDS + 1e-9);
+        let mut last = pace.pace;
+        let mut ended = None;
+        while ended.is_none() {
+            clock += 1.0 / 60.0;
+            ended = pace.advance(clock, 0.0).1;
+            assert!(pace.pace >= last && pace.pace - last < 0.02);
+            last = pace.pace;
+        }
+        let ended = ended.unwrap();
+        assert_eq!(pace.pace, 1.0);
+        assert!((4.0..5.0).contains(&ended.added) && ended.slowed < 5.1);
+        // The normal pace again, with the lost time kept.
+        let route = smooth(&mut pace, &mut clock, 2.0, 0.0);
+        assert!((clock - route - ended.added).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_camera_waits_for_a_view_that_falls_behind_up_to_the_allowance() {
+        let pace_at = |drift| {
+            let mut pace = Pace::new();
+            smooth(&mut pace, &mut 0.0, 1.0, drift);
+            pace.pace
+        };
+        assert_eq!(pace_at(3.0), 1.0);
+        assert!((pace_at(4.5) - 0.55).abs() < 1e-6);
+        assert!((pace_at(6.0) - MIN_PACE).abs() < 1e-6);
+        assert!((pace_at(500.0) - MIN_PACE).abs() < 1e-6);
+        // A view that never comes back: the pass takes 20 s longer, not for ever.
+        let mut pace = Pace::new();
+        let mut clock = 0.0;
+        let route = smooth(&mut pace, &mut clock, 60.0, 500.0);
+        assert!((clock - route - 20.0).abs() < 1e-6);
+        assert_eq!((pace.pace, pace.current), (1.0, None));
     }
 
     #[test]
