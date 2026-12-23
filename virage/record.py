@@ -27,6 +27,7 @@ from uuid import uuid4
 from virage import TAG, UPSTREAM, __version__
 from virage.inject import inject, pe_identity, title_code_running
 from virage.track_config import camera_path_csv, read_track
+from virage.tree import ProcessTree
 
 # True in virage.exe, the runner packaged with its own Python.
 PACKAGED = getattr(sys, "frozen", False)
@@ -634,7 +635,7 @@ class SaveWatch:
         return None
 
 
-def wait_for_scenario(game, run, args, passes, monitor, report):
+def wait_for_scenario(game, tree, run, args, passes, monitor, report):
     """Follow the plugin through every pass. True when background load disturbed a capture."""
     order = expected_events(len(passes))
     event_file = run / "scenario.jsonl"
@@ -808,7 +809,7 @@ def wait_for_scenario(game, run, args, passes, monitor, report):
                     f"No frames presented for {LIMITS['stall']} s during {args.scenario}",
                 )
         # At most a second: an exit of the game must not wait for the load counters.
-        if sample := monitor.sample(phase, args, game.pid, wait=1):
+        if sample := monitor.sample(phase, args, *tree.pids(), wait=1):
             samples.append(sample)
     raise RunFailure(
         "scenario_timeout" if "capture_start_qpc_ns" in report else "startup_timeout",
@@ -1257,13 +1258,14 @@ def record(args, passes):
             game = subprocess.Popen(
                 command, env=environment, cwd=run, stdout=game_log, stderr=subprocess.STDOUT
             )
+            tree = ProcessTree(game.pid)
             if inject_dll:
                 report["launch"]["inject"] = inject_when_needed(game, run, run_dll, game_exe)
             if args.scout:
                 wait_for_scout(game, run)
                 report["status"] = "complete"
             else:
-                disturbed = wait_for_scenario(game, run, args, passes, monitor, report)
+                disturbed = wait_for_scenario(game, tree, run, args, passes, monitor, report)
                 report["status"] = "contaminated" if disturbed else "complete"
     except KeyboardInterrupt:
         report.update(

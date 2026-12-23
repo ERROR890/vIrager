@@ -20,6 +20,7 @@ class FakeMonitor:
     process = None
     overloaded = False
     interrupt = False
+    excluded = frozenset()
 
     def __init__(self, log_file, errors):
         pass
@@ -30,6 +31,7 @@ class FakeMonitor:
     def sample(self, phase, args, *exclude, wait=None):
         if self.interrupt:
             raise KeyboardInterrupt
+        FakeMonitor.excluded = set(exclude)
         time.sleep(0.02)
         return {"qpc_ns": time.perf_counter_ns(), "overloaded": self.overloaded}
 
@@ -104,6 +106,13 @@ def test_complete_run(launch):
     assert report["summary"]["fps_mean"] == pytest.approx(100)
     assert report["summary"]["fps_mean_of_passes"] == pytest.approx(100)
     assert len(report["track"]["sha256"]) == 64
+
+
+def test_the_engine_a_launcher_starts_is_not_background_load(launch, tmp_path):
+    code, report = launch("launcher")
+    assert (code, report["status"]) == (0, "complete"), report.get("reason")
+    [engine] = (tmp_path / "runs").glob("*/engine.pid")
+    assert int(engine.read_text(encoding="utf-8")) in FakeMonitor.excluded
 
 
 def test_title_settings_without_the_save(launch, tmp_path):

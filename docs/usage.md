@@ -74,7 +74,7 @@ track before it starts the game.
    - the prologue scripts (opening cinematic, prison scene and its messages) never start, and script fade-outs are off;
    - the gameplay HUD (area names, status bars, radar) is not drawn.
 4. `virage.dll` then flies the track: for each pass, the scripted camera is shown on the route from the first frame, the character hidden, the world streaming around the camera. It writes `scenario.jsonl`, captures every frame in `presents.csv` and writes process counters to `metrics/virage.jsonl`.
-5. The runner follows `scenario.jsonl`, stops the game at the end and writes `run.json` and the summary. See the [results guide](results.md).
+5. The runner follows `scenario.jsonl` and the load of other programs (the port and every process it starts, directly or not, are the game), stops the game at the end and writes `run.json` and the summary. See the [results guide](results.md).
 
 Set port options through its environment, `--arg=VALUE` or `--victory-arg=VALUE`. Use `--title-arg=VALUE` for title arguments and `--cache` for the derived-data cache.
 
