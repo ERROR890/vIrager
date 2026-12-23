@@ -6,6 +6,7 @@ record.py reads durations from event timestamps, so an 8 s flight is written at 
 import ctypes
 import json
 import os
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -41,6 +42,10 @@ def wait_to_be_stopped():
     sys.exit("the runner did not stop the game")
 
 
+if mode == "launcher":
+    # The engine runs in a child process, which ends with this one: its input closes.
+    engine = subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE)
+    (run / "engine.pid").write_text(str(engine.pid), encoding="utf-8")
 if mode == "no_hook":
     wait_to_be_stopped()
 # What virage.dll writes once it is in the game.
@@ -82,7 +87,7 @@ for index in range(1, count + 1):
     if mode == "scenario_error":
         event("error", "camera_not_on_route", start + 1)
         wait_to_be_stopped()
-    if mode == "loaded":
+    if mode in {"loaded", "launcher"}:
         time.sleep(0.5)  # let the runner sample the load during the flight
     quarter = PASS_SECONDS * second // 4
     if mode in {"camera_lost", "camera_back"}:

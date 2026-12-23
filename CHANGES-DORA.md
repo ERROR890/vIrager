@@ -3,6 +3,13 @@
 This is a modified version of [VIrage](https://github.com/VIrage-bench/VIrage) 0.7.3 by The VIrage
 Team. License: GPL-3.0-or-later, as the original.
 
+## Unreleased
+
+- A port that runs the game in a child process no longer counts as background load. The runner left
+  out only the process it had started, so with a launcher the engine's own CPU and GPU load marked
+  every pass `contaminated`. Now it leaves out every process that one starts, directly or not.
+  Load from other programs counts as before.
+
 ## 0.7.3+dora.2 (tag `v0.7.3-dora.2`), 2026-12-23
 
 A flight goes on through hitches. There is nothing to choose:

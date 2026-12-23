@@ -9,6 +9,7 @@
 | [prepare_tools.py](../prepare_tools.py) | Build `virage.dll` with `cargo` into `local/tools` |
 | [tracks/](../tracks/) | Built-in routes, timing and starting conditions |
 | [virage/inject.py](../virage/inject.py) | Load `virage.dll` into the running port |
+| [virage/tree.py](../virage/tree.py) | Find the processes that belong to the game |
 | [crates/virage/](../crates/virage/) | `virage.dll` (Rust): boot patches, script tick, flight, route scout, frame capture, counters |
 | [path_tool.py](../path_tool.py) | Clean a route scout recording into a track's `[path]` |
 | [package.py](../package.py) | Build the release files: zip, wheel and sources |
