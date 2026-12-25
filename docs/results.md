@@ -12,6 +12,7 @@ directory under `runs/`.
 | `diagnostics.etl` | Windows Performance Recorder trace when the run uses `--wpr` |
 | `metrics/*.jsonl` | Raw [external collector](collectors.md) samples |
 | `load.jsonl` | Background CPU/GPU usage and top processes |
+| `load.jsonl` Windows shares | `windows_system_cpu_percent`, `windows_memory_compression_cpu_percent` and `windows_dwm_cpu_percent` are logged separately; from launch on they are left out of `background_cpu_percent` (null when Windows gives no counter value) |
 | `victory.log` | The port's log, with the `virage:` lines of `virage.dll` |
 | `virage-loaded.txt` | Written by `virage.dll` as soon as it is in the game, and how it got there |
 

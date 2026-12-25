@@ -74,6 +74,61 @@ def test_background_load_leaves_out_the_game(gpu, overloaded):
     assert entry["invalid_gpu_counters"] == 1
 
 
+def cpu_row(pid, name, share, processors):
+    return {"IDProcess": pid, "Name": name, "PercentProcessorTime": share * processors}
+
+
+def test_windows_cpu_noise_is_separated_after_launch():
+    game, processors = 4242, os.cpu_count() or 1
+    data = {
+        "cpu": [
+            cpu_row(game, "game", 100, processors),
+            cpu_row(7, "other", 6, processors),
+            cpu_row(4, "System", 10, processors),
+            cpu_row(9, "Memory Compression", 5, processors),
+            cpu_row(10, "dwm", 20, processors),
+        ],
+        "gpu": [],
+    }
+    monitor = object.__new__(record.LoadMonitor)
+    monitor.process = Namespace(pid=1)
+    monitor.rows = queue.Queue()
+    monitor.log_file = io.StringIO()
+    limits = Namespace(max_background_cpu=15, max_background_gpu=20)
+
+    monitor.rows.put((123, json.dumps(data)))
+    preflight = monitor.sample("preflight", limits, game)
+    assert preflight["background_cpu_percent"] == pytest.approx(41)
+    assert preflight["windows_system_cpu_percent"] == pytest.approx(10)
+    assert preflight["windows_memory_compression_cpu_percent"] == pytest.approx(5)
+    assert preflight["windows_dwm_cpu_percent"] == pytest.approx(20)
+    assert preflight["overloaded"] is True
+
+    monitor.rows.put((124, json.dumps(data)))
+    capture = monitor.sample("capture", limits, game)
+    assert capture["background_cpu_percent"] == pytest.approx(6)
+    assert capture["windows_system_cpu_percent"] == pytest.approx(10)
+    assert capture["windows_memory_compression_cpu_percent"] == pytest.approx(5)
+    assert capture["windows_dwm_cpu_percent"] == pytest.approx(20)
+    assert capture["overloaded"] is False
+
+
+def test_missing_windows_cpu_rows_are_logged_as_null():
+    game, processors = 4242, os.cpu_count() or 1
+    data = {"cpu": [cpu_row(7, "other", 6, processors)], "gpu": []}
+    monitor = object.__new__(record.LoadMonitor)
+    monitor.process = Namespace(pid=1)
+    monitor.rows = queue.Queue()
+    monitor.log_file = io.StringIO()
+    monitor.rows.put((123, json.dumps(data)))
+    limits = Namespace(max_background_cpu=15, max_background_gpu=20)
+    entry = monitor.sample("capture", limits, game)
+    assert entry["background_cpu_percent"] == pytest.approx(6)
+    assert entry["windows_system_cpu_percent"] is None
+    assert entry["windows_memory_compression_cpu_percent"] is None
+    assert entry["windows_dwm_cpu_percent"] is None
+
+
 RTX = "luid_0x00000000_0x000142db"
 IGPU = "luid_0x00000000_0x00013df6"
 
@@ -250,3 +305,15 @@ def test_exit_codes_match_the_documentation():
     assert record.exit_code({"status": "complete"}) == 0
     assert record.exit_code({"status": "contaminated"}) == 3
     assert record.exit_code({"status": "cancelled"}) == 4
+    assert record.EXIT_CODES["run_invalid"] == 21
+    assert record.EXIT_CODES["setup_failed"] == 22
+    assert record.exit_code({"status": "failed", "failure": {"code": "run_invalid"}}) == 21
+    assert record.exit_code({"status": "failed", "failure": {"code": "setup_failed"}}) == 22
+
+
+def test_unwritable_report_is_run_invalid(tmp_path):
+    target = tmp_path / "run.json"
+    target.mkdir()
+    with pytest.raises(record.RunFailure) as raised:
+        record.save_report(target, {"status": "complete"})
+    assert raised.value.failure["code"] == "run_invalid"

@@ -12,6 +12,7 @@ BUILT_IN = sorted(TRACKS.rglob("*.toml"))
 # reference changed on purpose, update the value and say in the release notes that
 # earlier results cannot be compared.
 REFERENCE_SHA256 = "2bac4a4037b3751c0e63d00b4e2539532c882459bea67dd40f024c6a37cb428c"
+REFERENCE_V2_SHA256 = "2d8d943d06bdfc0ef27e7195dda781d7503f6a240e3b6ce55ac0dab10abba02e"
 
 
 @pytest.mark.parametrize("path", BUILT_IN, ids=lambda p: p.relative_to(ROOT).as_posix())
@@ -32,6 +33,26 @@ def test_reference_is_unchanged():
     ]
     assert {p.flight_motion for p in passes} == {"camera"}
     assert {p.track_sha256 for p in passes} == {REFERENCE_SHA256}
+
+
+def test_reference_v2_splits_fast_drive():
+    passes = read_track(TRACKS / "virage-reference-v2.toml")
+    assert len(passes) == 7
+    assert [p.part for p in passes] == [
+        "abismo-key-road",
+        "vice-city-downtown-1",
+        "atlantic-coast",
+        "port-gellhorn-road",
+        "jason-house",
+        "fast-drive",
+        "fast-drive",
+    ]
+    assert [(p.pass_name, p.seconds) for p in passes[-2:]] == [
+        ("150kmh-day-night", 206),
+        ("220kmh-day-night", 140),
+    ]
+    assert {p.track_sha256 for p in passes} == {REFERENCE_V2_SHA256}
+    assert REFERENCE_V2_SHA256 != REFERENCE_SHA256
 
 
 def test_valid_track(write_track):

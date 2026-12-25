@@ -4,6 +4,17 @@ This is a modified version of [VIrage](https://github.com/VIrage-bench/VIrage) 0
 Team, based on upstream `dev` after 0.7.3 (including PRs #121 and #122). License:
 GPL-3.0-or-later, as the original.
 
+## 0.1.0+dora.2 (tag `v0.1.0-dora.2`), 2026-12-25
+
+- Boot patches tolerate LMB 0.8.1 occupying the file-save helper code cave; the file-save
+  worker patch is optional while the other patches stay in place.
+- After launch, Windows' own `System`, `Memory Compression` and `dwm` CPU shares are left
+  out of the background CPU check and logged separately in `load.jsonl`.
+- New exit codes `21` (`run_invalid`) and `22` (`setup_failed`).
+- New optional `virage-reference-v2` track with a seven-pass reference that splits the
+  fast drive into 150 km/h and 220 km/h passes; `virage-reference` and its hash stay
+  unchanged.
+
 ## 0.1.0+dora.1 (tag `v0.1.0-dora.1`), 2026-12-23
 
 New fork baseline on top of upstream `dev` after VIrage 0.7.3:

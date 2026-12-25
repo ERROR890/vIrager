@@ -4,7 +4,7 @@
 > [VIrage](https://github.com/VIrage-bench/VIrage) **0.7.3** by The VIrage Team,
 > including upstream `dev` changes after 0.7.3 (PRs #121 and #122), changed for
 > [Dora Bench](https://github.com/ERROR890/bench-rs).
-> Fork version: `0.1.0+dora.1` (tag string `v0.1.0-dora.1`).
+> Fork version: `0.1.0+dora.2` (tag string `v0.1.0-dora.2`).
 > Full list of changes: [CHANGES-DORA.md](CHANGES-DORA.md).
 > License: GPL-3.0-or-later, as in the original.
 
@@ -43,7 +43,7 @@ away without a log.
 There is one tolerant default behaviour. The `--profile strict` /
 `--profile relaxed` split from `0.7.3+dora.1` is gone in `dora.2` and later.
 
-| Check | Upstream 0.7.3 | This fork (`0.1.0+dora.1`) |
+| Check | Upstream 0.7.3 | This fork (`0.1.0+dora.2`) |
 | --- | --- | --- |
 | Camera off route | Flight ends after 1 s | Reported from 1 s; pass contaminated from 5 s total |
 | Lost camera | Flight ends | Switched on again after 1 s, then retried every 2 s; every attempt logged |
@@ -89,8 +89,8 @@ Each attempt, and each return to the route, is sent to the runner as a
 
 Every `run.json` records what produced it, under `build`:
 
-- `build.virage_version` — `0.1.0+dora.1`
-- `build.virage_tag` — `v0.1.0-dora.1`
+- `build.virage_version` — `0.1.0+dora.2`
+- `build.virage_tag` — `v0.1.0-dora.2`
 - `build.virage_upstream` — `0.7.3`
 - `build.virage_commit` — present when the run came from a packaged build with
   a manifest
@@ -151,10 +151,10 @@ This builds `virage.dll` (`cargo build --release --locked -p virage`, via
 `prepare_tools.py`) and `virage.exe`, and writes to `dist/`. No `RUSTFLAGS`
 or other Rust environment flag is set by `package.py` or `prepare_tools.py`.
 
-- `virage-v0.1.0-dora.1-win-x64.zip` — runner, `tools\virage.dll`, tracks,
+- `virage-v0.1.0-dora.2-win-x64.zip` — runner, `tools\virage.dll`, tracks,
   `CHANGES-DORA.md`, `CREDITS.md`, a generated `licenses\` folder, and
   `manifest.json`
-- `virage-v0.1.0-dora.1-source.zip` — the sources
+- `virage-v0.1.0-dora.2-source.zip` — the sources
 - the Python wheel, and `SHA256SUMS`
 
 Source archives are also attached to Dora Bench releases. Run

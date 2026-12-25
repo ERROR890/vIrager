@@ -144,6 +144,8 @@ EXIT_CODES = {
     "frame_data": 18,
     "tooling": 19,
     "hook_not_loaded": 20,
+    "run_invalid": 21,
+    "setup_failed": 22,
 }
 
 
@@ -201,8 +203,13 @@ def tree_digest(root):
 
 def save_report(path, report):
     temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    temporary.replace(path)
+    try:
+        temporary.write_text(
+            json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
+        temporary.replace(path)
+    except OSError as error:
+        raise RunFailure("run_invalid", f"Cannot write {path.name}: {error}") from error
 
 
 def check_file(path):
@@ -354,6 +361,21 @@ def render_adapter_of(game_load, current):
     return current
 
 
+WINDOWS_CPU_PROCESSES = (
+    ("windows_system_cpu_percent", "System"),
+    ("windows_memory_compression_cpu_percent", "Memory Compression"),
+    ("windows_dwm_cpu_percent", "dwm"),
+)
+
+
+def windows_process_cpu(rows, name, processors):
+    """One Windows process's share of total CPU, or None when it has no counter row."""
+    matching = [row for row in rows if str(row.get("Name", "")).split("#", 1)[0] == name]
+    if not matching:
+        return None
+    return sum(row["PercentProcessorTime"] for row in matching) / processors
+
+
 class LoadMonitor:
     # Windows can take long to start its counters the first time after a boot.
     FIRST_SAMPLE_SECONDS = 60
@@ -417,8 +439,19 @@ class LoadMonitor:
         self.started = True
         timestamp, line = received
         data = json.loads(line)
+        processors = os.cpu_count() or 1
         processes = [row for row in data["cpu"] if row["IDProcess"] not in excluded]
-        cpu = sum(row["PercentProcessorTime"] for row in processes) / (os.cpu_count() or 1)
+        cpu = sum(row["PercentProcessorTime"] for row in processes) / processors
+        windows_cpu = {
+            field: windows_process_cpu(data.get("cpu", []), name, processors)
+            for field, name in WINDOWS_CPU_PROCESSES
+        }
+        # Before the launch Windows' own work still counts. From the launch on, System,
+        # Memory Compression and dwm work for the game, so their shares are logged and
+        # left out of the background CPU verdict.
+        if phase != "preflight":
+            windows_share = sum(value for value in windows_cpu.values() if value is not None)
+            cpu = max(0.0, cpu - windows_share)
         engines = Counter()
         gpu_processes = Counter()
         game_adapters = Counter()
@@ -465,6 +498,11 @@ class LoadMonitor:
             "phase": phase,
             "overloaded": overloaded,
             "background_cpu_percent": cpu,
+            "windows_system_cpu_percent": windows_cpu["windows_system_cpu_percent"],
+            "windows_memory_compression_cpu_percent": windows_cpu[
+                "windows_memory_compression_cpu_percent"
+            ],
+            "windows_dwm_cpu_percent": windows_cpu["windows_dwm_cpu_percent"],
             "background_gpu_busiest_engine_percent": gpu,
             "background_gpu_other_adapters_percent": max(other_adapters, default=0),
             "render_adapter": render_adapter,
@@ -690,6 +728,23 @@ class SaveWatch:
         return None
 
 
+BOOT_REFUSAL_MESSAGES = (
+    "unexpected code, nothing patched",
+    "not the expected build; nothing patched",
+    "the title never appeared in memory; nothing patched",
+    "script_call: unexpected code, no tick",
+)
+
+
+def boot_refusal(run):
+    """The first virage.dll refusal in the port log, or None while setup looks normal."""
+    try:
+        log = (run / "victory.log").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    return next((message for message in BOOT_REFUSAL_MESSAGES if message in log), None)
+
+
 def wait_for_scenario(game, run, args, passes, monitor, report):
     """Follow the plugin through every pass. True when background load disturbed a capture."""
     order = expected_events(len(passes))
@@ -730,6 +785,8 @@ def wait_for_scenario(game, run, args, passes, monitor, report):
                 "--mods-dir; if it reads a DLL list from another variable, pass "
                 "--load-dlls-env.",
             )
+        if refusal := boot_refusal(run):
+            raise RunFailure("setup_failed", f"virage.dll could not set up the game: {refusal}")
         # Read what the plugin wrote before looking at the process, so a crash
         # still leaves the passes that finished before it recorded as such.
         exited = game.poll() is not None
@@ -1098,7 +1155,10 @@ def record(args, passes):
     executable_digest = digest(executable)
     # The game is always started with no save, straight into the world, by virage.dll,
     # which then flies the route and records the frames.
-    boot_dll = check_file(args.tools.resolve() / "virage.dll")
+    try:
+        boot_dll = check_file(args.tools.resolve() / "virage.dll")
+    except (OSError, ValueError) as error:
+        raise RunFailure("setup_failed", f"VIrage tools are not ready: {error}") from error
     build = {
         "executable_sha256": executable_digest,
         "victory_sha256": executable_digest,
@@ -1181,7 +1241,11 @@ def record(args, passes):
     report["launch"].update(
         load_dlls_env=load_dlls_env, env_prefix=env_prefixes, subcommand=subcommand
     )
-    save_report(report_path, report)
+    try:
+        save_report(report_path, report)
+    except RunFailure as error:
+        print(f"failed: {error}", flush=True)
+        return EXIT_CODES[error.failure["code"]]
     game = monitor = None
     added = []
     try:
@@ -1423,7 +1487,10 @@ def record(args, passes):
             except OSError as error:
                 report.setdefault("cleanup_errors", []).append(f"Cannot copy {port_log}: {error}")
         report["finished_utc"] = datetime.now(UTC).isoformat()
-        save_report(report_path, report)
+        try:
+            save_report(report_path, report)
+        except RunFailure as error:
+            report.update(status="failed", reason=str(error), failure=error.failure)
     print(f"{report['status']}: {report_path}")
     if report.get("reason"):
         print(report["reason"])
@@ -1570,7 +1637,15 @@ def main():
             )
             print(f"Track {settings.track}: pass {index}/{len(passes)} {name}", flush=True)
         print(expected_duration(passes), flush=True)
+    except (ValueError, OSError, OverflowError) as error:
+        missing_route = isinstance(error, FileNotFoundError) or "File not found:" in str(error)
+        code = EXIT_CODES["setup_failed"] if missing_route else EXIT_CODES["usage"]
+        parser.exit(code, f"{error}\n")
+    try:
         return record(args, passes)
+    except RunFailure as error:
+        code = EXIT_CODES.get(error.failure.get("code"), EXIT_CODES["internal"])
+        parser.exit(code, f"{error}\n")
     except (ValueError, OSError, OverflowError) as error:
         parser.exit(EXIT_CODES["usage"], f"{error}\n")
 

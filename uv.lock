@@ -178,7 +178,7 @@ wheels = [
 
 [[package]]
 name = "virage-bench"
-version = "0.1.0+dora.1"
+version = "0.1.0+dora.2"
 source = { editable = "." }
 
 [package.dev-dependencies]

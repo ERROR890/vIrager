@@ -43,6 +43,9 @@ def wait_to_be_stopped():
 
 if mode == "no_hook":
     wait_to_be_stopped()
+if mode == "build_refused":
+    print("virage: phase 3 wait: unexpected code, nothing patched (another build?)", flush=True)
+    wait_to_be_stopped()
 # What virage.dll writes once it is in the game.
 # A port that loads virage.dll from its list calls it at once; FAKE_PORT_CALLS=0 plays one
 # that does not, so the runner has to load the DLL into it.

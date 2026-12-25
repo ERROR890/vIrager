@@ -27,6 +27,8 @@ keeps its meaning once published; new causes get new numbers.
 | 18 | `frame_data` | Frame intervals are missing or unreadable |
 | 19 | `tooling` | Load counters, Windows Performance Recorder or process cleanup failed |
 | 20 | `hook_not_loaded` | `virage.dll` is not in the game: no `virage-loaded.txt` in the run folder 90 s after launch, or the runner could not load it into the port. Check that the port runs the game, then try `--load-dlls-env` or `--mods-dir` (see [Other ports](usage.md#other-ports)) |
+| 21 | `run_invalid` | A measured run was rejected or its results could not be written; read `reason` in `run.json` |
+| 22 | `setup_failed` | The run could not be set up: the route is missing, the game build was not verified, or the hooks were refused |
 
 `failure.pass` is the 1-based pass that was running, when there was one.
 

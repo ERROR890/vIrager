@@ -193,7 +193,7 @@ def test_the_tolerant_limits_are_built_in(launch):
     assert (code, report["status"]) == (0, "complete"), report.get("reason")
     assert "BENCHMARK_PROFILE" not in launch.environments[-1]
     build, limits = report["build"], report["limits"]
-    assert (build["virage_version"], build["virage_tag"]) == ("0.1.0+dora.1", "v0.1.0-dora.1")
+    assert (build["virage_version"], build["virage_tag"]) == ("0.1.0+dora.2", "v0.1.0-dora.2")
     assert build["virage_upstream"] == "0.7.3" and "virage_profile" not in build
     assert (limits["background_cpu_percent"], limits["background_gpu_engine_percent"]) == (25, 30)
     assert (limits["sustained_seconds"], limits["stall_seconds"]) == (5, 20)
@@ -391,13 +391,18 @@ def test_port_that_never_loads_the_hook(launch, monkeypatch):
     assert (code, report["failure"]["code"]) == (20, "hook_not_loaded"), report["reason"]
 
 
-def test_unknown_track_is_a_usage_error():
+def test_missing_track_is_setup_failed():
     result = subprocess.run(
         [sys.executable, record.ROOT / "record.py", "--executable", "x", "--game", "x"]
         + ["--track", "no-such-track"],
         capture_output=True,
     )
-    assert result.returncode == 2
+    assert result.returncode == 22
+
+
+def test_refused_boot_is_setup_failed(launch):
+    code, report = launch("build_refused")
+    assert (code, report["failure"]["code"]) == (22, "setup_failed"), report["reason"]
 
 
 def test_inject_loads_virage_dll_when_the_port_does_not(launch, monkeypatch, tmp_path):

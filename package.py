@@ -17,6 +17,7 @@ from virage import TAG, UPSTREAM
 from virage.track_config import read_track
 
 ROOT = Path(__file__).resolve().parent
+SOURCE_EXCLUDED_DIRS = frozenset({"target", "dist", "build", ".venv", "__pycache__"})
 
 
 def digest(path):
@@ -115,6 +116,9 @@ def package(output):
         # The working files rather than a commit: what was built, whatever its state.
         listed = git("ls-files", "-z", "--cached", "--others", "--exclude-standard").split("\0")
         for file in filter(None, listed):
+            parts = Path(file).parts
+            if not parts or parts[0] in SOURCE_EXCLUDED_DIRS or "__pycache__" in parts:
+                continue
             if (ROOT / file).is_file():
                 target = sources / "virage" / file
                 target.parent.mkdir(parents=True, exist_ok=True)
